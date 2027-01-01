@@ -9,5 +9,11 @@
       "ctrl-k 5": "git::Diff",
       "ctrl-k 6": "agents_sidebar::NextThreadNeedingAttention"
     }
+  },
+  {
+    "context": "AcpThread > Editor",
+    "bindings": {
+      "alt-shift-a": "agent::AllowOnce"
+    }
   }
 ]

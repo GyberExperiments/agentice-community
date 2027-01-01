@@ -18,6 +18,10 @@ with tempfile.TemporaryDirectory() as tmp:
     assert real != demo and Path(paths[1]).is_file()
     config = json.loads((demo / "config/settings.json").read_text())
     assert config["agent_servers"]["Offline Tour"]["args"][0] == "-I"
+    # In stock Zed the composer takes Alt+Shift+A, the key shown next to Allow.
+    keys = json.loads((demo / "config/keymap.json").read_text())
+    composer = [item for item in keys if item["context"] == "AcpThread > Editor"]
+    assert composer[0]["bindings"]["alt-shift-a"] == "agent::AllowOnce"
     assert config["agent_servers"]["Offline Tour"]["args"][1] == str(root / "tour.py")
     locate = runpy.run_path(str(root / "launcher.py"))["state_root"]
     assert locate("relative") == Path.home() / ".local/share/agentice-community"

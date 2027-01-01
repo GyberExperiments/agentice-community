@@ -3,7 +3,7 @@ name: Something got in your way
 about: A problem you can describe in steps
 ---
 
-**What did you do?** List the steps, starting from `./run.sh` or `./Try-demo.sh`.
+**What did you do?** List the steps, starting from `agentice-community` or `agentice-community --tour`.
 
 **What happened, and what did you expect?**
 
