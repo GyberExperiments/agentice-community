@@ -1,0 +1,31 @@
+{
+  "theme": "Agentice Graphite",
+  "icon_theme": "Agentice Stickers Graphite",
+  "buffer_font_size": 15,
+  "ui_font_size": 16,
+  "agent_buffer_font_size": 14,
+  "agent_buffer_font_family": ".ZedSans",
+  "agent_ui_font_size": 16,
+  "auto_update": false,
+  "telemetry": {
+    "diagnostics": false,
+    "metrics": false
+  },
+  "agent": {
+    "dock": "left",
+    "flexible": false,
+    "default_width": 500
+  },
+  "title_bar": {
+    "show_sign_in": false,
+    "show_onboarding_banner": false
+  },
+  "project_panel": {
+    "dock": "right",
+    "default_width": 205,
+    "starts_open": false
+  },
+  "auto_install_extensions": {
+    "html": false
+  }
+}

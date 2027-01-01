@@ -1,0 +1,4495 @@
+diff --git a/assets/icons/moon.svg b/assets/icons/moon.svg
+new file mode 100644
+index 0000000..534f19f
+--- /dev/null
++++ b/assets/icons/moon.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 256 256" fill="#000"><path d="M236.37,139.4a12,12,0,0,0-12-3A84.07,84.07,0,0,1,119.6,31.59a12,12,0,0,0-15-15A108.86,108.86,0,0,0,49.69,55.07,108,108,0,0,0,136,228a107.09,107.09,0,0,0,64.93-21.69,108.86,108.86,0,0,0,38.44-54.94A12,12,0,0,0,236.37,139.4Zm-49.88,47.74A84,84,0,0,1,68.86,69.51,84.93,84.93,0,0,1,92.27,48.29Q92,52.13,92,56A108.12,108.12,0,0,0,200,164q3.87,0,7.71-.27A84.79,84.79,0,0,1,186.49,187.14Z"/></svg>
+diff --git a/assets/icons/sun.svg b/assets/icons/sun.svg
+new file mode 100644
+index 0000000..8fa02c4
+--- /dev/null
++++ b/assets/icons/sun.svg
+@@ -0,0 +1 @@
++<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 256 256" fill="#000"><g transform="translate(16 16) scale(0.875)"><path d="M116,36V20a12,12,0,0,1,24,0V36a12,12,0,0,1-24,0Zm80,92a68,68,0,1,1-68-68A68.07,68.07,0,0,1,196,128Zm-24,0a44,44,0,1,0-44,44A44.05,44.05,0,0,0,172,128ZM51.51,68.49a12,12,0,1,0,17-17l-12-12a12,12,0,0,0-17,17Zm0,119-12,12a12,12,0,0,0,17,17l12-12a12,12,0,1,0-17-17ZM196,72a12,12,0,0,0,8.49-3.51l12-12a12,12,0,0,0-17-17l-12,12A12,12,0,0,0,196,72Zm8.49,115.51a12,12,0,0,0-17,17l12,12a12,12,0,0,0,17-17ZM48,128a12,12,0,0,0-12-12H20a12,12,0,0,0,0,24H36A12,12,0,0,0,48,128Zm80,80a12,12,0,0,0-12,12v16a12,12,0,0,0,24,0V220A12,12,0,0,0,128,208Zm108-92H220a12,12,0,0,0,0,24h16a12,12,0,0,0,0-24Z"/></g></svg>
+diff --git a/crates/agent_ui/src/agent_panel.rs b/crates/agent_ui/src/agent_panel.rs
+index 998c1fd..35beaf8 100644
+--- a/crates/agent_ui/src/agent_panel.rs
++++ b/crates/agent_ui/src/agent_panel.rs
+@@ -59,7 +59,6 @@ use crate::{
+     ui::{AgentNotification, AgentNotificationEvent, EndTrialUpsell},
+ };
+ use agent_settings::AgentSettings;
+-use ai_onboarding::AgentPanelOnboarding;
+ use anyhow::{Context as _, Result, anyhow};
+ #[cfg(feature = "audio")]
+ use audio::{Audio, Sound};
+@@ -1176,7 +1175,6 @@ pub struct AgentPanel {
+     zoomed: bool,
+     pending_serialization: Option<Task<Result<()>>>,
+     persist_selected_agent_task: Task<()>,
+-    new_user_onboarding: Entity<AgentPanelOnboarding>,
+     new_user_onboarding_upsell_dismissed: AtomicBool,
+     selected_agent: Agent,
+     _thread_view_subscription: Option<Subscription>,
+@@ -1498,7 +1496,6 @@ impl AgentPanel {
+         let user_store = workspace.app_state().user_store.clone();
+         let project = workspace.project();
+         let language_registry = project.read(cx).languages().clone();
+-        let client = workspace.client().clone();
+         let workspace_id = workspace.database_id();
+         let workspace = workspace.weak_handle();
+ 
+@@ -1509,22 +1506,6 @@ impl AgentPanel {
+ 
+         let base_view = BaseView::Uninitialized;
+ 
+-        let weak_panel = cx.entity().downgrade();
+-        let onboarding = cx.new(|cx| {
+-            AgentPanelOnboarding::new(
+-                user_store.clone(),
+-                client,
+-                move |_window, cx| {
+-                    weak_panel
+-                        .update(cx, |panel, cx| {
+-                            panel.dismiss_ai_onboarding(cx);
+-                        })
+-                        .ok();
+-                },
+-                cx,
+-            )
+-        });
+-
+         // Subscribe to extension events to sync agent servers when extensions change
+         let extension_subscription = ExtensionStore::try_global(cx).map(|store| {
+             cx.subscribe(&store, |this, _source, event, cx| match event {
+@@ -1589,7 +1570,6 @@ impl AgentPanel {
+             _project_subscription,
+             zoomed: false,
+             pending_serialization: None,
+-            new_user_onboarding: onboarding,
+             thread_store,
+             selected_agent: Agent::default(),
+             _thread_view_subscription: None,
+@@ -2889,11 +2869,8 @@ impl AgentPanel {
+         }
+ 
+         if let Some(multi_workspace) = window.root::<MultiWorkspace>().flatten() {
++            // As for threads: a row in the open thread list does not count as seeing the terminal.
+             let multi_workspace = multi_workspace.read(cx);
+-            if multi_workspace.sidebar_open() && multi_workspace.is_threads_list_view_active(cx) {
+-                return true;
+-            }
+-
+             let Some(workspace) = self.workspace.upgrade() else {
+                 return false;
+             };
+@@ -6176,12 +6153,15 @@ impl AgentPanel {
+ 
+             base_container
+                 .child(
++                    // The panel's body is set in the agent font (prose); its title is chrome, in
++                    // the UI font, as the same title is in the thread list.
+                     h_flex()
+                         .relative()
+                         .h_full()
+                         .flex_1()
+                         .min_w_0()
+                         .overflow_hidden()
++                        .font_ui(cx)
+                         .gap(DynamicSpacing::Base04.rems(cx))
+                         .pl(DynamicSpacing::Base04.rems(cx))
+                         .child(selected_agent.into_any_element())
+@@ -6287,8 +6267,7 @@ impl AgentPanel {
+             BaseView::Uninitialized | BaseView::Terminal { .. } => false,
+             BaseView::AgentThread { conversation_view } => {
+                 if conversation_view.read(cx).as_native_thread(cx).is_some() {
+-                    let history_is_empty = ThreadStore::global(cx).read(cx).is_empty();
+-                    history_is_empty || !has_configured_non_zed_providers
++                    !has_configured_non_zed_providers && user_store.current_user().is_none()
+                 } else {
+                     false
+                 }
+@@ -6306,9 +6285,27 @@ impl AgentPanel {
+         }
+ 
+         Some(
+-            div()
+-                .bg(cx.theme().colors().editor_background)
+-                .child(self.new_user_onboarding.clone()),
++            h_flex()
++                .px_3()
++                .py_1()
++                .gap_1()
++                .justify_between()
++                .child(
++                    Label::new("Connect a model to send a message")
++                        .size(LabelSize::Small)
++                        .color(Color::Muted)
++                        .truncate(),
++                )
++                .child(
++                    Button::new("configure-chat-provider", "Set up").on_click(|_, window, cx| {
++                        window.dispatch_action(Box::new(OpenSettings), cx)
++                    }),
++                )
++                .child(
++                    IconButton::new("dismiss-chat-setup", IconName::Close)
++                        .tooltip(Tooltip::text("Dismiss"))
++                        .on_click(cx.listener(|this, _, _, cx| this.dismiss_ai_onboarding(cx))),
++                ),
+         )
+     }
+ 
+@@ -10385,7 +10382,7 @@ mod tests {
+     }
+ 
+     #[gpui::test]
+-    async fn test_terminal_bell_marks_without_popup_when_sidebar_open(cx: &mut TestAppContext) {
++    async fn test_terminal_bell_pops_up_while_thread_list_open(cx: &mut TestAppContext) {
+         let (panel, mut cx) = setup_visible_panel(cx).await;
+         let first_terminal_id = panel
+             .update_in(&mut cx, |panel, window, cx| {
+@@ -10426,11 +10423,10 @@ mod tests {
+                 .expect("first terminal should remain in the panel");
+             assert!(first_terminal.has_notification);
+         });
+-        assert!(
+-            cx.windows()
+-                .iter()
+-                .all(|window| window.downcast::<AgentNotification>().is_none())
+-        );
++        cx.windows()
++            .iter()
++            .find_map(|window| window.downcast::<AgentNotification>())
++            .expect("a row in the open thread list does not count as seeing the terminal");
+     }
+ 
+     #[gpui::test]
+@@ -10482,7 +10478,7 @@ mod tests {
+     }
+ 
+     #[gpui::test]
+-    async fn test_terminal_notification_dismissed_when_sidebar_opens(cx: &mut TestAppContext) {
++    async fn test_terminal_notification_survives_opening_thread_list(cx: &mut TestAppContext) {
+         let (panel, mut cx) = setup_visible_panel(cx).await;
+         let first_terminal_id = panel
+             .update_in(&mut cx, |panel, window, cx| {
+@@ -10528,11 +10524,10 @@ mod tests {
+                 .expect("first terminal should remain in the panel");
+             assert!(first_terminal.has_notification);
+         });
+-        assert!(
+-            cx.windows()
+-                .iter()
+-                .all(|window| window.downcast::<AgentNotification>().is_none())
+-        );
++        cx.windows()
++            .iter()
++            .find_map(|window| window.downcast::<AgentNotification>())
++            .expect("opening the thread list does not count as seeing the terminal");
+     }
+ 
+     #[gpui::test]
+diff --git a/crates/agent_ui/src/agent_ui.rs b/crates/agent_ui/src/agent_ui.rs
+index 1570315..7db2166 100644
+--- a/crates/agent_ui/src/agent_ui.rs
++++ b/crates/agent_ui/src/agent_ui.rs
+@@ -283,7 +283,7 @@ actions!(
+         OpenAddContextMenu,
+         /// Interrupts the current generation and sends the message immediately.
+         SendImmediately,
+-        /// Sends the next queued message immediately.
++        /// Interrupts the current generation and sends the next queued message.
+         SendNextQueuedMessage,
+         /// Removes the first message from the queue (the next one to be sent).
+         RemoveFirstQueuedMessage,
+@@ -320,12 +320,16 @@ actions!(
+         ScrollOutputToPreviousMessage,
+         /// Scroll the output to the next user message.
+         ScrollOutputToNextMessage,
++        /// Opens the list of the user's prompts in the current thread.
++        ToggleMessageJumpList,
+         /// Toggles in-thread search over the current agent thread's contents.
+         ToggleSearch,
+         /// Import agent threads from other Zed release channels (e.g. Preview, Nightly).
+         ImportThreadsFromOtherChannels,
+         /// Starts a new terminal thread.
+         NewTerminalThread,
++        /// Quotes the text selected in an agent response into the message editor.
++        QuoteSelectionInReply,
+     ]
+ );
+ 
+diff --git a/crates/agent_ui/src/conversation_view.rs b/crates/agent_ui/src/conversation_view.rs
+index cc33d45..324e715 100644
+--- a/crates/agent_ui/src/conversation_view.rs
++++ b/crates/agent_ui/src/conversation_view.rs
+@@ -94,11 +94,11 @@ use crate::{
+     Agent, AgentDiffPane, AgentInitialContent, AgentPanel, AgentPanelEvent, AllowAlways, AllowOnce,
+     AuthorizeToolCall, ClearMessageQueue, CycleFavoriteModels, CycleModeSelector,
+     CycleThinkingEffort, EditFirstQueuedMessage, ExpandMessageEditor, Follow, KeepAll, NewThread,
+-    OpenAddContextMenu, OpenAgentDiff, RejectAll, RejectOnce, RemoveFirstQueuedMessage,
+-    ScrollOutputLineDown, ScrollOutputLineUp, ScrollOutputPageDown, ScrollOutputPageUp,
+-    ScrollOutputToBottom, ScrollOutputToNextMessage, ScrollOutputToPreviousMessage,
+-    ScrollOutputToTop, SendImmediately, SendNextQueuedMessage, ToggleFastMode,
+-    ToggleProfileSelector, ToggleSteerFirstQueuedMessage, ToggleThinkingEffortMenu,
++    OpenAddContextMenu, OpenAgentDiff, QuoteSelectionInReply, RejectAll, RejectOnce,
++    RemoveFirstQueuedMessage, ScrollOutputLineDown, ScrollOutputLineUp, ScrollOutputPageDown,
++    ScrollOutputPageUp, ScrollOutputToBottom, ScrollOutputToNextMessage,
++    ScrollOutputToPreviousMessage, ScrollOutputToTop, SendImmediately, SendNextQueuedMessage,
++    ToggleFastMode, ToggleProfileSelector, ToggleSteerFirstQueuedMessage, ToggleThinkingEffortMenu,
+     ToggleThinkingMode, UndoLastReject,
+ };
+ 
+@@ -2858,10 +2858,10 @@ impl ConversationView {
+             return false;
+         };
+ 
+-        let multi_workspace = multi_workspace.read(cx);
+-        multi_workspace.sidebar_open() && multi_workspace.is_threads_list_view_active(cx)
+-            || multi_workspace.workspace() == &workspace
+-                && self.is_visible_in_agent_panel(&workspace, cx)
++        // A row in the open thread list is not "seen": a background thread that finished or waits
++        // still notifies, otherwise the list hides the very signal it summarizes.
++        multi_workspace.read(cx).workspace() == &workspace
++            && self.is_visible_in_agent_panel(&workspace, cx)
+     }
+ 
+     fn is_visible_in_agent_panel(&self, workspace: &Entity<Workspace>, cx: &Context<Self>) -> bool {
+@@ -4206,6 +4206,99 @@ pub(crate) mod tests {
+         });
+     }
+ 
++    #[gpui::test]
++    async fn test_second_enter_does_not_cancel_running_turn(cx: &mut TestAppContext) {
++        init_test(cx);
++
++        let connection = StubAgentConnection::new();
++        let (conversation_view, cx) =
++            setup_conversation_view(StubAgentServer::new(connection.clone()), cx).await;
++        add_to_workspace(conversation_view.clone(), cx);
++
++        let message_editor = message_editor(&conversation_view, cx);
++        message_editor.update_in(cx, |editor, window, cx| {
++            editor.set_text("first", window, cx);
++        });
++        active_thread(&conversation_view, cx)
++            .update_in(cx, |view, window, cx| view.send(window, cx));
++        cx.run_until_parked();
++
++        active_thread(&conversation_view, cx).update_in(cx, |thread, window, cx| {
++            thread.add_to_queue(
++                vec![acp::ContentBlock::Text(acp::TextContent::new(
++                    "queued".to_string(),
++                ))],
++                vec![],
++                window,
++                cx,
++            );
++        });
++
++        // The second Enter: empty editor, turn still running.
++        active_thread(&conversation_view, cx)
++            .update_in(cx, |view, window, cx| view.send(window, cx));
++        cx.run_until_parked();
++
++        active_thread(&conversation_view, cx).read_with(cx, |thread, cx| {
++            assert_eq!(
++                thread.thread.read(cx).status(),
++                ThreadStatus::Generating,
++                "a second Enter must not cancel the running turn"
++            );
++            assert_eq!(
++                thread.message_queue.len(),
++                1,
++                "the queued message must stay queued"
++            );
++        });
++    }
++
++    #[gpui::test]
++    async fn test_second_enter_sends_queued_message_when_idle(cx: &mut TestAppContext) {
++        init_test(cx);
++
++        let connection = StubAgentConnection::new();
++        let (conversation_view, cx) =
++            setup_conversation_view(StubAgentServer::new(connection.clone()), cx).await;
++        add_to_workspace(conversation_view.clone(), cx);
++
++        let message_editor = message_editor(&conversation_view, cx);
++        message_editor.update_in(cx, |editor, window, cx| {
++            editor.set_text("first", window, cx);
++        });
++        active_thread(&conversation_view, cx)
++            .update_in(cx, |view, window, cx| view.send(window, cx));
++        cx.run_until_parked();
++
++        active_thread(&conversation_view, cx).update_in(cx, |thread, window, cx| {
++            thread.add_to_queue(
++                vec![acp::ContentBlock::Text(acp::TextContent::new(
++                    "queued".to_string(),
++                ))],
++                vec![],
++                window,
++                cx,
++            );
++        });
++
++        // Stopping pauses the queue and leaves the thread idle.
++        active_thread(&conversation_view, cx)
++            .update_in(cx, |thread, _window, cx| thread.cancel_generation(cx));
++        cx.run_until_parked();
++
++        active_thread(&conversation_view, cx)
++            .update_in(cx, |view, window, cx| view.send(window, cx));
++        cx.run_until_parked();
++
++        active_thread(&conversation_view, cx).read_with(cx, |thread, _cx| {
++            assert_eq!(
++                thread.message_queue.len(),
++                0,
++                "Enter on an empty editor sends the queued message when nothing is running"
++            );
++        });
++    }
++
+     #[gpui::test]
+     async fn test_queue_resumes_after_stop_and_new_message(cx: &mut TestAppContext) {
+         init_test(cx);
+@@ -5116,7 +5209,7 @@ pub(crate) mod tests {
+     }
+ 
+     #[gpui::test]
+-    async fn test_no_notification_when_sidebar_open_but_different_thread_focused(
++    async fn test_notification_when_sidebar_open_but_different_thread_focused(
+         cx: &mut TestAppContext,
+     ) {
+         init_test(cx);
+@@ -5196,10 +5289,10 @@ pub(crate) mod tests {
+         cx.run_until_parked();
+ 
+         assert!(
+-            !cx.windows()
++            cx.windows()
+                 .iter()
+                 .any(|window| window.downcast::<AgentNotification>().is_some()),
+-            "Expected no notification when the sidebar is open, even if focused on another thread"
++            "Expected a notification for a background thread while the thread list is open"
+         );
+     }
+ 
+@@ -5277,7 +5370,7 @@ pub(crate) mod tests {
+     }
+ 
+     #[gpui::test]
+-    async fn test_notification_dismissed_when_sidebar_opens(cx: &mut TestAppContext) {
++    async fn test_notification_survives_opening_thread_list(cx: &mut TestAppContext) {
+         init_test(cx);
+ 
+         let fs = FakeFs::new(cx.executor());
+@@ -5359,8 +5452,8 @@ pub(crate) mod tests {
+                 .iter()
+                 .filter(|window| window.downcast::<AgentNotification>().is_some())
+                 .count(),
+-            0,
+-            "Notification should auto-dismiss when the sidebar opens and makes the thread visible"
++            1,
++            "A row in the thread list is not the thread itself: the notification stays"
+         );
+     }
+ 
+@@ -10896,6 +10989,79 @@ pub(crate) mod tests {
+         assert_eq!(text, "second queued");
+     }
+ 
++    #[gpui::test]
++    async fn test_starter_keeps_the_draft_local(cx: &mut TestAppContext) {
++        init_test(cx);
++        let (conversation, cx) =
++            setup_conversation_view(StubAgentServer::default_response(), cx).await;
++        add_to_workspace(conversation.clone(), cx);
++        let editor = message_editor(&conversation, cx);
++        let thread = active_thread(&conversation, cx);
++        thread.update_in(cx, |view, window, cx| {
++            view.insert_starter("Inspect the diff", window, cx);
++            view.insert_starter("Do not overwrite", window, cx);
++        });
++        cx.run_until_parked();
++        assert_eq!(
++            editor.update(cx, |editor, cx| editor.text(cx)),
++            "Inspect the diff"
++        );
++        thread.update(cx, |view, cx| {
++            assert!(view.thread.read(cx).entries().is_empty())
++        });
++    }
++
++    #[gpui::test]
++    async fn test_move_up_in_empty_editor_recalls_last_prompt_when_queue_is_empty(
++        cx: &mut TestAppContext,
++    ) {
++        init_test(cx);
++
++        let (conversation_view, cx) =
++            setup_conversation_view(StubAgentServer::default_response(), cx).await;
++        add_to_workspace(conversation_view.clone(), cx);
++
++        let editor = message_editor(&conversation_view, cx);
++        cx.focus(&editor);
++
++        // Nothing sent yet: the arrow keeps its usual meaning and the editor stays empty.
++        editor.update_in(cx, |_editor, window, cx| {
++            window.dispatch_action(Box::new(zed_actions::editor::MoveUp), cx);
++        });
++        cx.run_until_parked();
++        assert_eq!(editor.update(cx, |editor, cx| editor.text(cx)), "");
++
++        for prompt in ["first prompt", "second prompt"] {
++            editor.update_in(cx, |editor, window, cx| {
++                editor.set_text(prompt, window, cx);
++            });
++            active_thread(&conversation_view, cx)
++                .update_in(cx, |view, window, cx| view.send(window, cx));
++            cx.run_until_parked();
++        }
++        assert_eq!(editor.update(cx, |editor, cx| editor.text(cx)), "");
++
++        editor.update_in(cx, |_editor, window, cx| {
++            window.dispatch_action(Box::new(zed_actions::editor::MoveUp), cx);
++        });
++        cx.run_until_parked();
++        assert_eq!(
++            editor.update(cx, |editor, cx| editor.text(cx)),
++            "second prompt",
++            "Up arrow in an empty editor with an empty queue recalls the last prompt"
++        );
++
++        // The editor is no longer empty: the arrow moves the cursor and recalls nothing.
++        editor.update_in(cx, |_editor, window, cx| {
++            window.dispatch_action(Box::new(zed_actions::editor::MoveUp), cx);
++        });
++        cx.run_until_parked();
++        assert_eq!(
++            editor.update(cx, |editor, cx| editor.text(cx)),
++            "second prompt"
++        );
++    }
++
+     #[gpui::test]
+     async fn test_paste_text_into_queued_message_promotes_to_main_editor(cx: &mut TestAppContext) {
+         init_test(cx);
+diff --git a/crates/agent_ui/src/conversation_view/message_queue.rs b/crates/agent_ui/src/conversation_view/message_queue.rs
+index 31f1a00..020891d 100644
+--- a/crates/agent_ui/src/conversation_view/message_queue.rs
++++ b/crates/agent_ui/src/conversation_view/message_queue.rs
+@@ -127,20 +127,16 @@ impl MessageQueue {
+     /// queued a message and pressed Enter on an empty main editor).
+     ///
+     /// This works even when paused — pressing Enter is an explicit user
+-    /// action, distinct from auto-processing. If a generation is in flight,
+-    /// the dispatch will cancel it, so we must absorb that cancellation's
+-    /// Stopped event to avoid double-sending the next entry.
++    /// action, distinct from auto-processing. It never fires while a turn is
++    /// running: the dispatch would cancel that turn, and stopping an agent must
++    /// be a separate, named action.
+     pub fn try_fast_track(&mut self, is_generating: bool) -> Option<QueueEntry> {
+-        if !self.can_fast_track {
++        if !self.can_fast_track || is_generating {
+             return None;
+         }
+         self.can_fast_track = false;
+         let entry = self.entries.pop_front()?;
+-        self.processing_state = if is_generating {
+-            ProcessingState::AbsorbingCancel
+-        } else {
+-            ProcessingState::AutoProcess
+-        };
++        self.processing_state = ProcessingState::AutoProcess;
+         Some(entry)
+     }
+ 
+diff --git a/crates/agent_ui/src/conversation_view/thread_view.rs b/crates/agent_ui/src/conversation_view/thread_view.rs
+index dfff305..3d90bdf 100644
+--- a/crates/agent_ui/src/conversation_view/thread_view.rs
++++ b/crates/agent_ui/src/conversation_view/thread_view.rs
+@@ -624,6 +624,7 @@ pub struct ThreadView {
+     pub add_context_menu_handle: PopoverMenuHandle<ContextMenu>,
+     pub thinking_effort_menu_handle: PopoverMenuHandle<ContextMenu>,
+     pub fast_mode_menu_handle: PopoverMenuHandle<ContextMenu>,
++    pub prompt_jump_menu_handle: PopoverMenuHandle<ContextMenu>,
+     pub project: WeakEntity<Project>,
+     /// Cache + worktree snapshot for resolving paths in markdown code spans.
+     /// Cloned from the parent `ConversationView` so the cache is shared and the
+@@ -1037,6 +1038,7 @@ impl ThreadView {
+             add_context_menu_handle: PopoverMenuHandle::default(),
+             thinking_effort_menu_handle: PopoverMenuHandle::default(),
+             fast_mode_menu_handle: PopoverMenuHandle::default(),
++            prompt_jump_menu_handle: PopoverMenuHandle::default(),
+             project,
+             code_span_resolver,
+             show_external_source_prompt_warning,
+@@ -2363,11 +2365,29 @@ impl ThreadView {
+             cx.propagate();
+             return;
+         }
+-        let Some(last_id) = self.message_queue.last_id() else {
++        if let Some(last_id) = self.message_queue.last_id() {
++            self.move_queued_message_to_main_editor(last_id, None, None, window, cx);
++            return;
++        }
++        // Empty editor and empty queue: recall this thread's last prompt, as a shell does.
++        let last_prompt =
++            self.thread
++                .read(cx)
++                .entries()
++                .iter()
++                .rev()
++                .find_map(|entry| match entry {
++                    AgentThreadEntry::UserMessage(message) => Some(message.chunks.clone()),
++                    _ => None,
++                });
++        let Some(last_prompt) = last_prompt else {
+             cx.propagate();
+             return;
+         };
+-        self.move_queued_message_to_main_editor(last_id, None, None, window, cx);
++        self.message_editor.update(cx, |editor, cx| {
++            editor.set_message(last_prompt, window, cx);
++        });
++        cx.notify();
+     }
+ 
+     // editor methods
+@@ -4349,23 +4369,17 @@ impl ThreadView {
+ 
+         let max_content_width = AgentSettings::get_global(cx).max_content_width;
+         let has_messages = self.list_state.item_count() > 0;
+-        let fills_container = !has_messages || editor_expanded;
++        let fills_container = editor_expanded;
+ 
+         h_flex()
+             .py_2()
+             .bg(editor_bg_color)
+             .justify_center()
+             .on_action(cx.listener(Self::handle_message_editor_move_up))
+-            .map(|this| {
+-                if has_messages {
+-                    this.on_action(cx.listener(Self::expand_message_editor))
+-                        .border_t_1()
+-                        .border_color(cx.theme().colors().border)
+-                        .when(editor_expanded, |this| this.h(vh(0.8, window)))
+-                } else {
+-                    this.flex_1().size_full()
+-                }
+-            })
++            .border_t_1()
++            .border_color(cx.theme().colors().border)
++            .on_action(cx.listener(Self::expand_message_editor))
++            .when(editor_expanded, |this| this.h(vh(0.8, window)))
+             .child(
+                 v_flex()
+                     .when_some(max_content_width, |this, max_w| this.flex_basis(max_w))
+@@ -4499,7 +4513,15 @@ impl ThreadView {
+         let focus_handle = message_editor.focus_handle(cx);
+ 
+         let queue_len = self.message_queue.len();
+-        let can_fast_track = self.message_queue.can_fast_track();
++        let is_generating = self.thread.read(cx).status() != ThreadStatus::Idle;
++        // While a turn runs, "Send Now" cancels it; the label must say so.
++        let send_now_label = if is_generating {
++            "Interrupt and Send"
++        } else {
++            "Send Now"
++        };
++        // A second Enter only sends when nothing is running (see try_fast_track).
++        let can_fast_track = self.message_queue.can_fast_track() && !is_generating;
+         let is_native = self.as_native_thread(cx).is_some();
+ 
+         v_flex()
+@@ -4571,7 +4593,7 @@ impl ThreadView {
+                                 ))
+                             })
+                             .child(
+-                                Button::new(("send_now_focused", index), "Send Now")
++                                Button::new(("send_now_focused", index), send_now_label)
+                                     .label_size(LabelSize::Small)
+                                     .style(ButtonStyle::Outlined)
+                                     .key_binding(
+@@ -4645,7 +4667,7 @@ impl ThreadView {
+                                 ))
+                             })
+                             .child(
+-                                Button::new(("send_now", index), "Send Now")
++                                Button::new(("send_now", index), send_now_label)
+                                     .label_size(LabelSize::Small)
+                                     .when(is_next, |this| this.style(ButtonStyle::Outlined))
+                                     .when(is_next && message_editor.is_empty(cx), |this| {
+@@ -5443,7 +5465,7 @@ impl ThreadView {
+                                     h_flex()
+                                         .gap_2()
+                                         .justify_between()
+-                                        .child(Label::new("Queue and Send"))
++                                        .child(Label::new("Queue (sent when the turn ends)"))
+                                         .child(KeyBinding::for_action_in(&Chat, &focus_handle, cx)),
+                                 )
+                                 .child(
+@@ -5453,7 +5475,7 @@ impl ThreadView {
+                                         .justify_between()
+                                         .border_t_1()
+                                         .border_color(cx.theme().colors().border_variant)
+-                                        .child(Label::new("Send Immediately"))
++                                        .child(Label::new("Interrupt and Send"))
+                                         .child(KeyBinding::for_action_in(
+                                             &SendImmediately,
+                                             &focus_handle,
+@@ -6176,7 +6198,7 @@ impl ThreadView {
+                         }
+                     })
+                     .pb_3()
+-                    .px_2()
++                    .pl_8().pr_5()
+                     .gap_1p5()
+                     .w_full()
+                     .when(is_editable && has_checkpoint_button, |this| {
+@@ -6233,8 +6255,22 @@ impl ThreadView {
+                                             })
+                                     })
+                                     .text_xs()
++                                    .when(!is_subagent, |bubble| bubble.child(div().pb_1().child(
++                                        Label::new("You").size(LabelSize::Small).weight(gpui::FontWeight::BOLD).color(Color::Muted))))
+                                     .child(editor.clone().into_any_element())
+                             )
++                            // Accent stripe: makes the user's prompts scannable at a glance
++                            // regardless of how close the theme's card/panel backgrounds are.
++                            .child(
++                                div()
++                                    .absolute()
++                                    .left_0()
++                                    .top_1p5()
++                                    .bottom_1p5()
++                                    .w(px(3.))
++                                    .rounded_full()
++                                    .bg(cx.theme().colors().text_accent.opacity(0.85)),
++                            )
+                             .when(editor_focus, |this| {
+                                 let base_container = h_flex()
+                                     .absolute()
+@@ -6378,6 +6414,23 @@ impl ThreadView {
+                         .when(is_last, |this| this.pb_4())
+                         .w_full()
+                         .text_ui(cx)
++                        .when(!self.is_subagent(), |body| {
++                            body.child(
++                                h_flex()
++                                    .pb_2()
++                                    .gap_1p5()
++                                    .child(
++                                        Icon::new(IconName::Circle)
++                                            .size(IconSize::XSmall)
++                                            .color(Color::Accent),
++                                    )
++                                    .child(
++                                        Label::new(self.agent_display_name.clone())
++                                            .size(LabelSize::Small)
++                                            .weight(gpui::FontWeight::BOLD),
++                                    ),
++                            )
++                        })
+                         .child(self.render_message_context_menu(entry_ix, message_body, cx))
+                         .when_some(
+                             self.entry_view_state
+@@ -6765,6 +6818,335 @@ impl ThreadView {
+         None
+     }
+ 
++    pub(super) fn insert_starter(
++        &mut self,
++        prompt: &str,
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) {
++        if self.thread.read(cx).entries().is_empty() && self.message_editor.read(cx).is_empty(cx) {
++            self.message_editor
++                .update(cx, |editor, cx| editor.insert_text(prompt, window, cx));
++            window.focus(&self.message_editor.focus_handle(cx), cx);
++            cx.notify();
++        }
++    }
++
++    fn render_chat_starters(&self, cx: &Context<Self>) -> impl IntoElement {
++        let starters = [
++            (
++                "Review changes",
++                "Look for regressions in the working tree.",
++                "Review the uncommitted changes. List concrete regressions by severity, with file and line references. Leave the files unchanged.",
++            ),
++            (
++                "Trace a failure",
++                "Start with the first failing assertion.",
++                "Trace the first failure in the output below back to the code that caused it. Suggest the smallest check that would confirm the cause.\n\n",
++            ),
++            (
++                "Find a missing test",
++                "Cover an edge case in the current change.",
++                "Read the working tree diff and the related tests. Suggest one missing regression test. Explain how it fails before the fix and what it should assert afterward.",
++            ),
++        ];
++        v_flex()
++            .p_4()
++            .gap_2()
++            .child(Label::new("Start with a draft").weight(gpui::FontWeight::BOLD))
++            .children(starters.into_iter().map(|(title, detail, prompt)| {
++                h_flex()
++                    .id(title)
++                    .w_full()
++                    .gap_2()
++                    .py_2()
++                    .px_1()
++                    .border_t_1()
++                    .border_color(cx.theme().colors().border)
++                    .cursor_pointer()
++                    .hover(|row| row.bg(cx.theme().colors().ghost_element_hover))
++                    .child(
++                        Icon::new(IconName::Pencil)
++                            .size(IconSize::Small)
++                            .color(Color::Accent),
++                    )
++                    .child(
++                        v_flex().flex_1().min_w_0().child(Label::new(title)).child(
++                            Label::new(detail)
++                                .size(LabelSize::Small)
++                                .color(Color::Muted)
++                                .truncate(),
++                        ),
++                    )
++                    .child(
++                        Icon::new(IconName::ArrowUpRight)
++                            .size(IconSize::Small)
++                            .color(Color::Muted),
++                    )
++                    .on_click(cx.listener(move |this, _, window, cx| {
++                        this.insert_starter(prompt, window, cx);
++                    }))
++            }))
++    }
++
++    /// Floating pager over the thread: step between the user's prompts (the thread's working
++    /// blocks), open a jump list of all prompts, or go straight to the top/bottom. Always visible
++    /// once the thread has entries, so long threads stay navigable without hunting for the
++    /// per-turn footer button. Mirrors the `ScrollOutputTo*` actions, so tooltips show the keys.
++    fn render_prompt_navigation(&self, cx: &Context<Self>) -> Option<impl IntoElement> {
++        let entries = self.thread.read(cx).entries();
++        // Only indices here: summaries are built when the jump list opens, not on every frame.
++        let prompts: Vec<usize> = entries
++            .iter()
++            .enumerate()
++            .filter_map(|(ix, entry)| {
++                matches!(entry, AgentThreadEntry::UserMessage(_)).then_some(ix)
++            })
++            .collect();
++        if prompts.is_empty() {
++            return None;
++        }
++
++        // Same reference point as `scroll_output_to_previous_message`: the entry at the top of
++        // the viewport. "Current" is the last prompt whose card has started above the viewport's
++        // bottom edge, so it is never zero.
++        let scroll_top = self.list_state.logical_scroll_top();
++        let top_ix = scroll_top.item_ix;
++        let current = prompts
++            .iter()
++            .rposition(|ix| {
++                *ix <= top_ix || self.list_state.item_is_below_viewport(*ix) == Some(false)
++            })
++            .map_or(1, |position| position + 1);
++        let total = prompts.len();
++        let has_previous = prompts.iter().any(|ix| *ix < top_ix);
++        let has_next = prompts.iter().any(|ix| *ix > top_ix);
++        let can_scroll_up = top_ix > 0 || scroll_top.offset_in_item > Pixels::ZERO;
++        // While following the tail the last item grows every frame, so pixel comparison would
++        // flicker; the 1px slack absorbs rounding.
++        let at_bottom = self.list_state.is_following_tail()
++            || -self.list_state.scroll_px_offset_for_scrollbar().y
++                >= self.list_state.max_offset_for_scrollbar().y - px(1.);
++        let focus_handle = self.focus_handle.clone();
++        let weak_self = cx.weak_entity();
++        // The menu builder must not read this view: the keyboard action can open the menu while the
++        // view is being updated, and reading it then panics. Read only the thread entity.
++        let thread = self.thread.clone();
++
++        let jump_list = PopoverMenu::new("prompt-jump-list")
++            .with_handle(self.prompt_jump_menu_handle.clone())
++            .anchor(gpui::Anchor::BottomRight)
++            .trigger_with_tooltip(
++                Button::new("prompt-position", format!("{current} / {total}"))
++                    .size(ButtonSize::Medium)
++                    .label_size(LabelSize::Small)
++                    .color(Color::Muted)
++                    .aria_label(format!(
++                        "Prompt {current} of {total}. Open the prompt list."
++                    )),
++                {
++                    let focus_handle = focus_handle.clone();
++                    move |_window, cx| {
++                        Tooltip::for_action_in(
++                            "Jump to Prompt…",
++                            &crate::ToggleMessageJumpList,
++                            &focus_handle,
++                            cx,
++                        )
++                    }
++                },
++            )
++            .menu(move |window, cx| {
++                let summaries: Vec<(usize, SharedString)> = {
++                    let entries = thread.read(cx).entries();
++                    prompts
++                        .iter()
++                        .filter_map(|&ix| match entries.get(ix)? {
++                            AgentThreadEntry::UserMessage(message) => {
++                                Some((ix, Self::prompt_summary(message.content.to_markdown(cx))))
++                            }
++                            _ => None,
++                        })
++                        .collect()
++                };
++                let weak_self = weak_self.clone();
++                Some(ContextMenu::build(
++                    window,
++                    cx,
++                    move |mut menu, _window, _cx| {
++                        menu = menu.header("Prompts");
++                        for (n, (entry_ix, summary)) in summaries.into_iter().enumerate() {
++                            let weak_self = weak_self.clone();
++                            menu = menu.item(
++                                ContextMenuEntry::new(format!("{}. {}", n + 1, summary))
++                                    .toggleable(IconPosition::End, n + 1 == current)
++                                    .handler(move |_window, cx| {
++                                        weak_self
++                                            .update(cx, |this, cx| {
++                                                this.scroll_to_user_message_index(
++                                                    Some(entry_ix),
++                                                    cx,
++                                                );
++                                            })
++                                            .ok();
++                                    }),
++                            );
++                        }
++                        menu
++                    },
++                ))
++            });
++
++        let nav_button = |id: &'static str, icon: IconName, label: &'static str, enabled: bool| {
++            IconButton::new(id, icon)
++                .size(ButtonSize::Medium)
++                .icon_size(IconSize::Small)
++                .icon_color(Color::Muted)
++                .aria_label(label)
++                .disabled(!enabled)
++        };
++        // At least 24px whatever the panel's rem size is.
++        let target = |button: IconButton| {
++            div()
++                .min_w(px(24.))
++                .min_h(px(24.))
++                .flex()
++                .items_center()
++                .justify_center()
++                .child(button)
++        };
++
++        Some(
++            h_flex()
++                .id("prompt-navigation")
++                // Floating over the thread's bottom-right corner, as in the original patch; the
++                // 24px targets, honest counter and keyboard action are kept.
++                .occlude()
++                .absolute()
++                .bottom_2()
++                .right_6()
++                .gap_0p5()
++                .p_0p5()
++                .rounded_md()
++                .border_1()
++                .border_color(cx.theme().colors().border)
++                .bg(cx.theme().colors().elevated_surface_background)
++                .shadow_md()
++                .child(target(
++                    nav_button(
++                        "prompt-nav-top",
++                        IconName::ArrowUp,
++                        "Scroll to top",
++                        can_scroll_up,
++                    )
++                    .tooltip({
++                        let focus_handle = focus_handle.clone();
++                        move |_window, cx| {
++                            Tooltip::for_action_in(
++                                "Scroll to Top",
++                                &ScrollOutputToTop,
++                                &focus_handle,
++                                cx,
++                            )
++                        }
++                    })
++                    .on_click(cx.listener(|this, _, window, cx| {
++                        this.scroll_output_to_top(&ScrollOutputToTop, window, cx);
++                    })),
++                ))
++                .child(target(
++                    nav_button(
++                        "prompt-nav-previous",
++                        IconName::ChevronUp,
++                        "Previous prompt",
++                        has_previous,
++                    )
++                    .tooltip({
++                        let focus_handle = focus_handle.clone();
++                        move |_window, cx| {
++                            Tooltip::for_action_in(
++                                "Previous Prompt",
++                                &ScrollOutputToPreviousMessage,
++                                &focus_handle,
++                                cx,
++                            )
++                        }
++                    })
++                    .on_click(cx.listener(|this, _, window, cx| {
++                        this.scroll_output_to_previous_message(
++                            &ScrollOutputToPreviousMessage,
++                            window,
++                            cx,
++                        );
++                    })),
++                ))
++                .child(jump_list)
++                .child(target(
++                    nav_button(
++                        "prompt-nav-next",
++                        IconName::ChevronDown,
++                        "Next prompt",
++                        has_next,
++                    )
++                    .tooltip({
++                        let focus_handle = focus_handle.clone();
++                        move |_window, cx| {
++                            Tooltip::for_action_in(
++                                "Next Prompt",
++                                &ScrollOutputToNextMessage,
++                                &focus_handle,
++                                cx,
++                            )
++                        }
++                    })
++                    .on_click(cx.listener(|this, _, window, cx| {
++                        this.scroll_output_to_next_message(&ScrollOutputToNextMessage, window, cx);
++                    })),
++                ))
++                .child(target(
++                    nav_button(
++                        "prompt-nav-bottom",
++                        IconName::ArrowDown,
++                        "Scroll to bottom",
++                        !at_bottom,
++                    )
++                    .tooltip({
++                        let focus_handle = focus_handle.clone();
++                        move |_window, cx| {
++                            Tooltip::for_action_in(
++                                "Scroll to Bottom",
++                                &ScrollOutputToBottom,
++                                &focus_handle,
++                                cx,
++                            )
++                        }
++                    })
++                    .on_click(cx.listener(|this, _, window, cx| {
++                        this.scroll_output_to_bottom(&ScrollOutputToBottom, window, cx);
++                    })),
++                )),
++        )
++    }
++
++    /// First non-empty line of a prompt, capped for use as a jump-list label.
++    fn prompt_summary(markdown: &str) -> SharedString {
++        const MAX_CHARS: usize = 60;
++        let first_line = markdown
++            .lines()
++            .map(str::trim)
++            .find(|line| !line.is_empty())
++            .unwrap_or_default();
++        let mut summary: String = first_line.chars().take(MAX_CHARS).collect();
++        if first_line.chars().count() > MAX_CHARS {
++            summary.push('…');
++        }
++        if summary.is_empty() {
++            "(empty prompt)".into()
++        } else {
++            summary.into()
++        }
++    }
++
+     fn render_thread_controls(
+         &self,
+         thread: &Entity<AcpThread>,
+@@ -6916,8 +7298,7 @@ impl ThreadView {
+             .py_1p5()
+             .px_4()
+             .justify_end()
+-            .opacity(0.4)
+-            .hover(|s| s.opacity(1.))
++            .group("turn-stats-row")
+             .when(
+                 last_turn_tokens_label.is_some() || last_turn_clock.is_some(),
+                 |this| {
+@@ -6934,10 +7315,16 @@ impl ThreadView {
+                     )
+                 },
+             )
+-            .when_some(feedback_buttons, |this, buttons| this.child(buttons))
+-            .when_some(copy_response_button, |this, button| this.child(button))
+-            .child(scroll_to_recent_user_prompt)
+-            .when_some(scroll_to_top, |this, button| this.child(button))
++            // Only the buttons fade until hover: the turn stats are text and must stay readable.
++            .child(
++                h_flex()
++                    .opacity(0.4)
++                    .group_hover("turn-stats-row", |s| s.opacity(1.))
++                    .when_some(feedback_buttons, |this, buttons| this.child(buttons))
++                    .when_some(copy_response_button, |this, button| this.child(button))
++                    .child(scroll_to_recent_user_prompt)
++                    .when_some(scroll_to_top, |this, button| this.child(button)),
++            )
+             .into_any_element()
+     }
+ 
+@@ -7143,6 +7530,17 @@ impl ThreadView {
+         }
+     }
+ 
++    fn toggle_prompt_jump_list(
++        &mut self,
++        _: &crate::ToggleMessageJumpList,
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) {
++        // Deferred so the popover opens after this view's update has ended.
++        let handle = self.prompt_jump_menu_handle.clone();
++        window.defer(cx, move |window, cx| handle.toggle(window, cx));
++    }
++
+     fn refresh_thread_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+         if !self.thread_search_visible {
+             return;
+@@ -7261,7 +7659,6 @@ impl ThreadView {
+ 
+     pub(crate) fn sync_editor_mode(&mut self, cx: &mut Context<Self>) {
+         let has_messages = self.list_state.item_count() > 0;
+-        let v2_empty_state = !has_messages;
+ 
+         if !has_messages {
+             self.editor_expanded = false;
+@@ -7273,12 +7670,6 @@ impl ThreadView {
+                 show_active_line_background: false,
+                 sizing_behavior: SizingBehavior::ExcludeOverscrollMargin,
+             }
+-        } else if v2_empty_state {
+-            EditorMode::Full {
+-                scale_ui_elements_with_buffer_font_size: false,
+-                show_active_line_background: false,
+-                sizing_behavior: SizingBehavior::Default,
+-            }
+         } else {
+             EditorMode::AutoHeight {
+                 min_lines: AgentSettings::get_global(cx).message_editor_min_lines,
+@@ -7582,6 +7973,10 @@ impl ThreadView {
+                         })
+                         .unwrap_or(false);
+ 
++                    // Taken when the menu opens: pressing the item clears the response's selection
++                    // before the item runs, so reading it then would find nothing.
++                    let quoted_selection = this.selected_response_source(cx);
++
+                     let context_menu_link = chunks.and_then(|chunks| {
+                         chunks.iter().find_map(|chunk| {
+                             let md = match chunk {
+@@ -7654,6 +8049,21 @@ impl ThreadView {
+                             "Copy Selection",
+                             Box::new(markdown::CopyAsMarkdown),
+                         )
++                        .item(
++                            ContextMenuEntry::new("Quote in Reply")
++                                .action(Box::new(QuoteSelectionInReply))
++                                .disabled(quoted_selection.is_none())
++                                .handler({
++                                    let entity = entity.clone();
++                                    move |window, cx| {
++                                        if let Some(selected) = quoted_selection.as_deref() {
++                                            entity.update(cx, |this, cx| {
++                                                this.insert_quote(selected, window, cx)
++                                            });
++                                        }
++                                    }
++                                }),
++                        )
+                         .item(copy_this_agent_response)
+                         .separator()
+                         .item(scroll_item)
+@@ -7663,6 +8073,52 @@ impl ThreadView {
+             .into_any_element()
+     }
+ 
++    fn selected_response_source(&self, cx: &App) -> Option<String> {
++        // A press in one markdown clears the selection of all others, so at most one response has one.
++        self.thread
++            .read(cx)
++            .entries()
++            .iter()
++            .rev()
++            .filter_map(|entry| match entry {
++                AgentThreadEntry::AssistantMessage(message) => Some(&message.chunks),
++                _ => None,
++            })
++            .flatten()
++            .find_map(|chunk| {
++                let markdown = match chunk {
++                    AssistantMessageChunk::Message { block, .. }
++                    | AssistantMessageChunk::Thought { block, .. } => block.markdown(),
++                }?;
++                markdown.read(cx).selected_source().map(str::to_owned)
++            })
++    }
++
++    fn quote_selection_in_reply(
++        &mut self,
++        _: &QuoteSelectionInReply,
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) {
++        let Some(selected) = self.selected_response_source(cx) else {
++            cx.propagate();
++            return;
++        };
++        self.insert_quote(&selected, window, cx);
++    }
++
++    fn insert_quote(&mut self, selected: &str, window: &mut Window, cx: &mut Context<Self>) {
++        let quote = quote_as_markdown(selected);
++        self.message_editor.update(cx, |editor, cx| {
++            if !editor.is_empty(cx) {
++                editor.insert_text("\n\n", window, cx);
++            }
++            editor.insert_text(&quote, window, cx);
++        });
++        window.focus(&self.message_editor.focus_handle(cx), cx);
++        cx.notify();
++    }
++
+     fn get_agent_message_content(
+         entries: &[AgentThreadEntry],
+         entry_index: usize,
+@@ -12141,11 +12597,23 @@ impl Render for ThreadView {
+                 if has_messages {
+                     this.flex_1()
+                         .size_full()
++                        .relative()
+                         .child(self.render_entries(cx))
+                         .vertical_scrollbar_for(&list_state, window, cx)
++                        .children(self.render_prompt_navigation(cx))
+                         .into_any()
+                 } else {
+-                    this.into_any()
++                    this.flex_1()
++                        .min_h_0()
++                        .id("chat-starters")
++                        .overflow_y_scroll()
++                        .when(
++                            !self.resumed_without_history
++                                && self.parent_session_id.is_none()
++                                && self.message_editor.read(cx).is_empty(cx),
++                            |container| container.child(self.render_chat_starters(cx)),
++                        )
++                        .into_any()
+                 }
+             });
+ 
+@@ -12268,6 +12736,8 @@ impl Render for ThreadView {
+             .on_action(cx.listener(Self::scroll_output_to_bottom))
+             .on_action(cx.listener(Self::scroll_output_to_previous_message))
+             .on_action(cx.listener(Self::scroll_output_to_next_message))
++            .on_action(cx.listener(Self::toggle_prompt_jump_list))
++            .on_action(cx.listener(Self::quote_selection_in_reply))
+             .on_action(cx.listener(Self::toggle_search))
+             .on_action(cx.listener(|this, _: &ToggleFastMode, window, cx| {
+                 this.toggle_fast_mode(window, cx);
+@@ -12663,6 +13133,25 @@ fn strip_leading_command(text: &str, command_name: &str) -> String {
+         .unwrap_or_else(|| trimmed.to_string())
+ }
+ 
++/// Turns selected response source into a Markdown block quote followed by an empty line, ready for
++/// the user's reply under it.
++fn quote_as_markdown(selected: &str) -> String {
++    let mut quote = selected
++        .trim_end_matches(['\n', '\r'])
++        .lines()
++        .map(|line| {
++            if line.trim().is_empty() {
++                ">".to_string()
++            } else {
++                format!("> {line}")
++            }
++        })
++        .collect::<Vec<_>>()
++        .join("\n");
++    quote.push_str("\n\n");
++    quote
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -12684,6 +13173,15 @@ mod tests {
+         ))
+     }
+ 
++    #[test]
++    fn test_quote_as_markdown_prefixes_every_line() {
++        assert_eq!(quote_as_markdown("one line"), "> one line\n\n");
++        assert_eq!(
++            quote_as_markdown("first\n\n  indented\r\nlast\n\n"),
++            "> first\n>\n>   indented\n> last\n\n"
++        );
++    }
++
+     #[test]
+     fn test_leading_native_command_matches_bare_and_with_remainder() {
+         let commands = [native_command("compact"), mcp_command("deploy")];
+diff --git a/crates/debugger_ui/src/session/running/variable_list.rs b/crates/debugger_ui/src/session/running/variable_list.rs
+index 6e8315c..20af37d 100644
+--- a/crates/debugger_ui/src/session/running/variable_list.rs
++++ b/crates/debugger_ui/src/session/running/variable_list.rs
+@@ -1611,7 +1611,7 @@ fn get_entry_color(cx: &Context<VariableList>) -> EntryColors {
+     EntryColors {
+         default: colors.panel_background,
+         hover: colors.ghost_element_hover,
+-        marked_active: colors.ghost_element_selected,
++        marked_active: colors.element_active,
+     }
+ }
+ 
+diff --git a/crates/editor/src/element/header.rs b/crates/editor/src/element/header.rs
+index 9956141..de63427 100644
+--- a/crates/editor/src/element/header.rs
++++ b/crates/editor/src/element/header.rs
+@@ -741,7 +741,7 @@ pub(crate) fn render_buffer_header(
+ 
+                     header.child(
+                         div()
+-                            .hover(|style| style.bg(colors.element_selected))
++                            .hover(|style| style.bg(colors.element_hover))
+                             .rounded_xs()
+                             .child(
+                                 ButtonLike::new("toggle-buffer-fold")
+diff --git a/crates/git_ui/src/blame_ui.rs b/crates/git_ui/src/blame_ui.rs
+index 90e1d78..2b48742 100644
+--- a/crates/git_ui/src/blame_ui.rs
++++ b/crates/git_ui/src/blame_ui.rs
+@@ -208,7 +208,7 @@ impl BlameRenderer for GitBlameRenderer {
+                         .line_height(style.line_height)
+                         .text_color(cx.theme().status().hint)
+                         .when(is_highlighted, |this| {
+-                            this.bg(cx.theme().colors().element_selected)
++                            this.bg(cx.theme().colors().element_active)
+                         })
+                         .child(
+                             h_flex()
+diff --git a/crates/git_ui/src/git_graph.rs b/crates/git_ui/src/git_graph.rs
+index 68984da..51c28c5 100644
+--- a/crates/git_ui/src/git_graph.rs
++++ b/crates/git_ui/src/git_graph.rs
+@@ -3237,7 +3237,7 @@ impl GitGraph {
+ 
+                     let hover_bg = cx.theme().colors().element_hover.opacity(0.6);
+                     let selected_bg = if is_focused {
+-                        cx.theme().colors().element_selected
++                        cx.theme().colors().element_active
+                     } else {
+                         cx.theme().colors().element_hover
+                     };
+@@ -3911,7 +3911,7 @@ impl Render for GitGraph {
+ 
+                                     let hover_bg = cx.theme().colors().element_hover.opacity(0.6);
+                                     let selected_bg = if is_focused {
+-                                        cx.theme().colors().element_selected
++                                        cx.theme().colors().element_active
+                                     } else {
+                                         cx.theme().colors().element_hover
+                                     };
+diff --git a/crates/icons/src/icons.rs b/crates/icons/src/icons.rs
+index 22ca64a..029e05b 100644
+--- a/crates/icons/src/icons.rs
++++ b/crates/icons/src/icons.rs
+@@ -198,6 +198,7 @@ pub enum IconName {
+     Mic,
+     MicMute,
+     Minimize,
++    Moon,
+     Notepad,
+     OnCall,
+     Option,
+@@ -251,6 +252,7 @@ pub enum IconName {
+     Star,
+     StarFilled,
+     Stop,
++    Sun,
+     Tab,
+     Table,
+     Terminal,
+diff --git a/crates/language_tools/src/highlights_tree_view.rs b/crates/language_tools/src/highlights_tree_view.rs
+index e63f6e3..85f2ef1 100644
+--- a/crates/language_tools/src/highlights_tree_view.rs
++++ b/crates/language_tools/src/highlights_tree_view.rs
+@@ -596,7 +596,7 @@ impl HighlightsTreeView {
+                     .color(Color::Muted),
+             )
+             .text_bg(if selected {
+-                colors.element_selected
++                colors.element_active
+             } else {
+                 Hsla::default()
+             })
+diff --git a/crates/language_tools/src/syntax_tree_view.rs b/crates/language_tools/src/syntax_tree_view.rs
+index 8ceb312..d420e88 100644
+--- a/crates/language_tools/src/syntax_tree_view.rs
++++ b/crates/language_tools/src/syntax_tree_view.rs
+@@ -385,7 +385,7 @@ impl SyntaxTreeView {
+                 .pl_1(),
+         )
+         .text_bg(if selected {
+-            colors.element_selected
++            colors.element_active
+         } else {
+             Hsla::default()
+         })
+diff --git a/crates/notifications/src/status_toast.rs b/crates/notifications/src/status_toast.rs
+index e07cb99..d829191 100644
+--- a/crates/notifications/src/status_toast.rs
++++ b/crates/notifications/src/status_toast.rs
+@@ -93,7 +93,6 @@ impl Render for StatusToast {
+             })
+             .flex_none()
+             .bg(cx.theme().colors().surface_background)
+-            .shadow_lg()
+             .when_some(self.icon.clone(), |this, icon| this.child(icon))
+             .child(Label::new(self.text.clone()).color(Color::Default))
+             .when_some(self.action.as_ref(), |this, action| {
+diff --git a/crates/onboarding/src/onboarding.rs b/crates/onboarding/src/onboarding.rs
+index 220c2b0..8a55312 100644
+--- a/crates/onboarding/src/onboarding.rs
++++ b/crates/onboarding/src/onboarding.rs
+@@ -364,7 +364,7 @@ impl Render for Onboarding {
+                                     )
+                                     .child({
+                                         Button::new("finish_setup", "Finish Setup")
+-                                            .style(ButtonStyle::Filled)
++                                            .style(ButtonStyle::Primary)
+                                             .size(ButtonSize::Medium)
+                                             .width(rems_from_px(200_f32))
+                                             .key_binding(KeyBinding::for_action_in(
+diff --git a/crates/platform_title_bar/src/platform_title_bar.rs b/crates/platform_title_bar/src/platform_title_bar.rs
+index b44f019..1ab8d8f 100644
+--- a/crates/platform_title_bar/src/platform_title_bar.rs
++++ b/crates/platform_title_bar/src/platform_title_bar.rs
+@@ -327,9 +327,12 @@ impl Render for PlatformTitleBar {
+                 },
+             );
+ 
++        // The title bar is a plate: everything on it, window controls included, takes the
++        // theme's title bar foreground.
++        let title_bar_foreground = cx.theme().colors().title_bar_foreground;
+         v_flex()
+             .w_full()
+-            .child(title_bar)
++            .child(ui::on_plate(title_bar_foreground, title_bar))
+             .child(self.system_window_tabs.clone().into_any_element())
+     }
+ }
+diff --git a/crates/platform_title_bar/src/platforms/platform_linux.rs b/crates/platform_title_bar/src/platforms/platform_linux.rs
+index 5ebf2dc..b88d585 100644
+--- a/crates/platform_title_bar/src/platforms/platform_linux.rs
++++ b/crates/platform_title_bar/src/platforms/platform_linux.rs
+@@ -205,7 +205,12 @@ impl WindowControl {
+ }
+ 
+ impl RenderOnce for WindowControl {
+-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
++    fn render(mut self, window: &mut Window, cx: &mut App) -> impl IntoElement {
++        if let Some(foreground) = ui::plate_foreground() {
++            self.style.icon = foreground;
++            self.style.icon_hover = foreground.opacity(ui::PLATE_MUTED_OPACITY);
++            self.style.background_hover = foreground.opacity(0.14);
++        }
+         let enabled = match self.icon {
+             WindowControlType::Minimize => window.is_minimizable(),
+             WindowControlType::Restore | WindowControlType::Maximize => window.is_resizable(),
+diff --git a/crates/project_panel/src/project_panel.rs b/crates/project_panel/src/project_panel.rs
+index 9dc8c56..14ce6dc 100644
+--- a/crates/project_panel/src/project_panel.rs
++++ b/crates/project_panel/src/project_panel.rs
+@@ -622,6 +622,7 @@ struct ItemColors {
+     hover: Hsla,
+     drag_over: Hsla,
+     marked: Hsla,
++    marked_foreground: Hsla,
+     focused: Hsla,
+ }
+ 
+@@ -640,6 +641,7 @@ fn get_item_color(is_sticky: bool, cx: &App) -> ItemColors {
+             colors.element_hover
+         },
+         marked: colors.element_selected,
++        marked_foreground: colors.element_selected_foreground,
+         focused: colors.panel_focused_border,
+         drag_over: colors.drop_target_background,
+     }
+@@ -5790,13 +5792,19 @@ impl ProjectPanel {
+         let depth = details.depth;
+         let worktree_id = details.worktree_id;
+ 
+-        let bg_color = if is_marked {
++        // A marked row is a plate. While it is renamed the inline editor draws with the theme's
++        // own text color, so the row stays a calm surface until the edit ends.
++        let on_marked_plate = is_marked && !show_editor;
++        let plate_foreground = on_marked_plate.then_some(item_colors.marked_foreground);
++        let focused_border = plate_foreground.unwrap_or(item_colors.focused);
++
++        let bg_color = if on_marked_plate {
+             item_colors.marked
+         } else {
+             item_colors.default
+         };
+ 
+-        let bg_hover_color = if is_marked {
++        let bg_hover_color = if on_marked_plate {
+             item_colors.marked
+         } else {
+             item_colors.hover
+@@ -5821,7 +5829,7 @@ impl ProjectPanel {
+             if !self.mouse_down && is_active && self.focus_handle.contains_focused(window, cx) {
+                 match validation_color_and_message {
+                     Some((color, _)) => color,
+-                    None => item_colors.focused,
++                    None => focused_border,
+                 }
+             } else {
+                 bg_color
+@@ -5831,7 +5839,7 @@ impl ProjectPanel {
+             if !self.mouse_down && is_active && self.focus_handle.contains_focused(window, cx) {
+                 match validation_color_and_message {
+                     Some((color, _)) => color,
+-                    None => item_colors.focused,
++                    None => focused_border,
+                 }
+             } else {
+                 bg_hover_color
+@@ -6226,7 +6234,8 @@ impl ProjectPanel {
+                     cx.stop_propagation();
+                 }),
+             )
+-            .child(
++            .child(ui::maybe_on_plate(
++                plate_foreground,
+                 ListItem::new(id)
+                     .indent_level(depth)
+                     .indent_step_size(px(settings.indent_size))
+@@ -6435,7 +6444,7 @@ impl ProjectPanel {
+                         },
+                     ))
+                     .overflow_x(),
+-            )
++            ))
+             .when_some(validation_color_and_message, |this, (color, message)| {
+                 this.relative().child(deferred(
+                     div()
+diff --git a/crates/search/src/text_finder/delegate.rs b/crates/search/src/text_finder/delegate.rs
+index 8a739ae..db1d42b 100644
+--- a/crates/search/src/text_finder/delegate.rs
++++ b/crates/search/src/text_finder/delegate.rs
+@@ -1099,27 +1099,23 @@ impl Delegate {
+                 let toggle_path = path.clone();
+                 let tooltip_focus_handle = self.focus_handle.clone();
+ 
+-                Some(
+-                    div()
+-                        .px_1()
+-                        .child(
+-                            h_flex()
+-                                .w_full()
+-                                .min_w_0()
+-                                .p_1()
+-                                .gap_1p5()
+-                                .rounded_sm()
+-                                .when(selected, |this| {
+-                                    this.bg(cx.theme().colors().ghost_element_selected)
+-                                })
+-                                .child(
+-                                    h_flex()
+-                                        .gap_1()
+-                                        .child(
+-                                            Disclosure::new(
+-                                                ("text-finder-fold", ix),
+-                                                !is_collapsed,
+-                                            )
++                Some(ui::maybe_on_plate(
++                    selected.then_some(cx.theme().colors().element_selected_foreground),
++                    div().px_1().child(
++                        h_flex()
++                            .w_full()
++                            .min_w_0()
++                            .p_1()
++                            .gap_1p5()
++                            .rounded_sm()
++                            .when(selected, |this| {
++                                this.bg(cx.theme().colors().ghost_element_selected)
++                            })
++                            .child(
++                                h_flex()
++                                    .gap_1()
++                                    .child(
++                                        Disclosure::new(("text-finder-fold", ix), !is_collapsed)
+                                             .tooltip(move |_window, cx| {
+                                                 let (label, action): (_, &dyn gpui::Action) =
+                                                     if is_collapsed {
+@@ -1142,39 +1138,35 @@ impl Delegate {
+                                                     cx,
+                                                 )
+                                             })
+-                                            .on_click(
+-                                                cx.listener(
+-                                                    move |this, event: &ClickEvent, _window, cx| {
+-                                                        if event.modifiers().alt {
+-                                                            this.delegate.toggle_all_collapsed(cx);
+-                                                        } else {
+-                                                            this.delegate.toggle_group_collapsed(
+-                                                                &toggle_path,
+-                                                            );
+-                                                            cx.notify();
+-                                                        }
+-                                                    },
+-                                                ),
+-                                            ),
++                                            .on_click(cx.listener(
++                                                move |this, event: &ClickEvent, _window, cx| {
++                                                    if event.modifiers().alt {
++                                                        this.delegate.toggle_all_collapsed(cx);
++                                                    } else {
++                                                        this.delegate
++                                                            .toggle_group_collapsed(&toggle_path);
++                                                        cx.notify();
++                                                    }
++                                                },
++                                            )),
++                                    )
++                                    .children(file_icon),
++                            )
++                            .child(
++                                h_flex()
++                                    .gap_1()
++                                    .child(Label::new(file_name).size(LabelSize::Small))
++                                    .when(!directory.is_empty(), |this| {
++                                        this.child(
++                                            Label::new(directory)
++                                                .size(LabelSize::Small)
++                                                .color(Color::Muted)
++                                                .truncate_start(),
+                                         )
+-                                        .children(file_icon),
+-                                )
+-                                .child(
+-                                    h_flex()
+-                                        .gap_1()
+-                                        .child(Label::new(file_name).size(LabelSize::Small))
+-                                        .when(!directory.is_empty(), |this| {
+-                                            this.child(
+-                                                Label::new(directory)
+-                                                    .size(LabelSize::Small)
+-                                                    .color(Color::Muted)
+-                                                    .truncate_start(),
+-                                            )
+-                                        }),
+-                                ),
+-                        )
+-                        .into_any_element(),
+-                )
++                                    }),
++                            ),
++                    ),
++                ))
+             }
+             Entry::Match(match_index) => {
+                 let search_match = self.matches.get(*match_index)?;
+@@ -1197,11 +1189,8 @@ impl Delegate {
+                                         ))
+                                         .justify_end()
+                                         .child(
+-                                            Label::new(search_match.line_number.to_string()).color(
+-                                                Color::Custom(
+-                                                    cx.theme().colors().text_muted.opacity(0.5),
+-                                                ),
+-                                            ),
++                                            Label::new(search_match.line_number.to_string())
++                                                .color(Color::Placeholder),
+                                         ),
+                                 )
+                                 .child(
+diff --git a/crates/settings_content/src/theme.rs b/crates/settings_content/src/theme.rs
+index cf12cce..1993cd9 100644
+--- a/crates/settings_content/src/theme.rs
++++ b/crates/settings_content/src/theme.rs
+@@ -645,6 +645,10 @@ pub struct ThemeColorsContent {
+     #[serde(rename = "element.selected")]
+     pub element_selected: Option<ThemeColor>,
+ 
++    /// Text and icons on a selected element. Defaults to `text`.
++    #[serde(rename = "element.selected_foreground")]
++    pub element_selected_foreground: Option<ThemeColor>,
++
+     /// Background Color. Used for the disabled state of an element that should have a different background than the surface it's on.
+     ///
+     /// Disabled states are shown when a user cannot interact with an element, like a disabled button or input.
+@@ -759,6 +763,19 @@ pub struct ThemeColorsContent {
+     #[serde(rename = "title_bar.inactive_background")]
+     pub title_bar_inactive_background: Option<ThemeColor>,
+ 
++    /// Text and icons on the title bar. Defaults to `text`.
++    #[serde(rename = "title_bar.foreground")]
++    pub title_bar_foreground: Option<ThemeColor>,
++
++    /// Text and icons on the status bar. Defaults to `text`.
++    #[serde(rename = "status_bar.foreground")]
++    pub status_bar_foreground: Option<ThemeColor>,
++
++    /// Background of the agent threads sidebar. Defaults to the title bar background
++    /// blended with a quarter of the panel background.
++    #[serde(rename = "sidebar.background")]
++    pub sidebar_background: Option<ThemeColor>,
++
+     #[serde(rename = "toolbar.background")]
+     pub toolbar_background: Option<ThemeColor>,
+ 
+@@ -771,6 +788,10 @@ pub struct ThemeColorsContent {
+     #[serde(rename = "tab.active_background")]
+     pub tab_active_background: Option<ThemeColor>,
+ 
++    /// Text and icons on the active tab. Defaults to `text`.
++    #[serde(rename = "tab.active_foreground")]
++    pub tab_active_foreground: Option<ThemeColor>,
++
+     #[serde(rename = "search.match_background")]
+     pub search_match_background: Option<ThemeColor>,
+ 
+diff --git a/crates/sidebar/src/sidebar.rs b/crates/sidebar/src/sidebar.rs
+index 6e0e259..2905d57 100644
+--- a/crates/sidebar/src/sidebar.rs
++++ b/crates/sidebar/src/sidebar.rs
+@@ -54,6 +54,7 @@ use std::mem;
+ use std::path::{Path, PathBuf};
+ use std::rc::Rc;
+ use std::sync::Arc;
++use std::time::{Duration, Instant};
+ use theme::{ActiveTheme, CLIENT_SIDE_DECORATION_ROUNDING};
+ use ui::{
+     AgentThreadStatus, CommonAnimationExt, ContextMenu, ContextMenuEntry, Divider, GradientFade,
+@@ -92,6 +93,8 @@ gpui::actions!(
+         NewThreadInGroup,
+         /// Toggles between the thread list and the thread history.
+         ToggleThreadHistory,
++        /// Activates the next thread that waits for you: confirmation, error, then finished and unread.
++        NextThreadNeedingAttention,
+     ]
+ );
+ 
+@@ -103,7 +106,7 @@ gpui::actions!(
+     ]
+ );
+ 
+-const DEFAULT_WIDTH: Pixels = px(300.0);
++const DEFAULT_WIDTH: Pixels = px(258.0);
+ const MIN_WIDTH: Pixels = px(200.0);
+ const MAX_WIDTH: Pixels = px(800.0);
+ 
+@@ -208,6 +211,7 @@ struct ActiveThreadInfo {
+     is_background: bool,
+     is_title_generating: bool,
+     diff_stats: DiffStats,
++    last_event: Option<Instant>,
+ }
+ 
+ #[derive(Clone)]
+@@ -361,6 +365,8 @@ struct ThreadEntry {
+     highlight_positions: Vec<usize>,
+     worktrees: Vec<ThreadItemWorktreeInfo>,
+     diff_stats: DiffStats,
++    /// When the live thread last produced an event; `None` for a thread that is not loaded.
++    last_event: Option<Instant>,
+ }
+ 
+ #[derive(Clone)]
+@@ -387,6 +393,44 @@ impl ThreadEntry {
+         self.is_background = info.is_background;
+         self.is_title_generating = info.is_title_generating;
+         self.diff_stats = info.diff_stats;
++        self.last_event = info.last_event;
++    }
++}
++
++/// A running thread this long without an event is called quiet, never stuck: a long command is
++/// silent too, and only the user can tell the two apart.
++const QUIET_AFTER: Duration = Duration::from_secs(10 * 60);
++
++fn short_age(age: Duration) -> String {
++    let minutes = (age.as_secs() / 60).max(1);
++    if minutes < 60 {
++        format!("{minutes}m")
++    } else if minutes < 24 * 60 {
++        format!("{}h", minutes / 60)
++    } else {
++        format!("{}d", minutes / (24 * 60))
++    }
++}
++
++/// What a busy thread row says instead of its date: "running", "no events 12m" or "waiting 25m".
++fn thread_activity_label(
++    status: AgentThreadStatus,
++    last_event: Option<Instant>,
++    now: Instant,
++) -> Option<String> {
++    let quiet_for = last_event.map(|last_event| now.saturating_duration_since(last_event));
++    match status {
++        AgentThreadStatus::Running => Some(match quiet_for {
++            Some(quiet_for) if quiet_for >= QUIET_AFTER => {
++                format!("no events {}", short_age(quiet_for))
++            }
++            _ => "running".to_string(),
++        }),
++        AgentThreadStatus::WaitingForConfirmation => Some(match quiet_for {
++            Some(waiting_for) => format!("waiting {}", short_age(waiting_for)),
++            None => "waiting".to_string(),
++        }),
++        AgentThreadStatus::Completed | AgentThreadStatus::Error => None,
+     }
+ }
+ 
+@@ -532,6 +576,22 @@ impl SidebarContents {
+     }
+ }
+ 
++/// Declaration order is the order in which "next thread that needs you" visits classes.
++#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
++enum AttentionClass {
++    Waiting,
++    Error,
++    Unread,
++}
++
++#[derive(Default, Clone, Copy)]
++struct AttentionSummary {
++    running: usize,
++    waiting: usize,
++    errored: usize,
++    unread: usize,
++}
++
+ // TODO: The mapping from workspace root paths to git repositories needs a
+ // unified approach across the codebase: this function, `AgentPanel::classify_worktrees`,
+ // thread persistence (which PathList is saved to the database), and thread
+@@ -809,6 +869,10 @@ pub struct Sidebar {
+     _subscriptions: Vec<gpui::Subscription>,
+     _draft_editor_observations: Vec<gpui::Subscription>,
+     update_task: Option<Task<()>>,
++    /// Repaints busy rows once a minute so "waiting 25m" keeps counting; runs only while a thread
++    /// is running or waiting.
++    _activity_timer: Option<Task<()>>,
++    activity_timer_running: bool,
+     /// For the thread import banners, if there is just one we show "Import
+     /// Threads" but if we are showing both the external agents and other
+     /// channels import banners then we change the text to disambiguate the
+@@ -834,7 +898,7 @@ impl Sidebar {
+ 
+         let filter_editor = cx.new(|cx| {
+             let mut editor = Editor::single_line(window, cx);
+-            editor.set_placeholder_text("Search threads…", window, cx);
++            editor.set_placeholder_text("Find a chat…", window, cx);
+             editor
+         });
+         let rename_editor = cx.new(|cx| Editor::single_line(window, cx));
+@@ -947,6 +1011,8 @@ impl Sidebar {
+             _subscriptions: Vec::new(),
+             _draft_editor_observations: Vec::new(),
+             update_task: None,
++            _activity_timer: None,
++            activity_timer_running: false,
+             import_banners_use_verbose_labels: None,
+             cross_channel_import_channels: Vec::new(),
+         }
+@@ -1611,6 +1677,7 @@ impl Sidebar {
+                             highlight_positions: Vec::new(),
+                             worktrees,
+                             diff_stats: DiffStats::default(),
++                            last_event: None,
+                         })
+                     };
+ 
+@@ -2000,6 +2067,43 @@ impl Sidebar {
+         };
+     }
+ 
++    fn has_busy_threads(&self) -> bool {
++        self.live_thread_statuses.values().any(|(status, _)| {
++            matches!(
++                status,
++                AgentThreadStatus::Running | AgentThreadStatus::WaitingForConfirmation
++            )
++        })
++    }
++
++    fn ensure_activity_timer(&mut self, cx: &mut Context<Self>) {
++        if self.activity_timer_running || !self.has_busy_threads() {
++            return;
++        }
++        self.activity_timer_running = true;
++        self._activity_timer = Some(cx.spawn(async move |this, cx| {
++            loop {
++                cx.background_executor()
++                    .timer(Duration::from_secs(60))
++                    .await;
++                let keep_running = this
++                    .update(cx, |this, cx| {
++                        let busy = this.has_busy_threads();
++                        if busy {
++                            cx.notify();
++                        } else {
++                            this.activity_timer_running = false;
++                        }
++                        busy
++                    })
++                    .unwrap_or(false);
++                if !keep_running {
++                    break;
++                }
++            }
++        }));
++    }
++
+     fn schedule_update_entries(&mut self, select_first_after_update: bool, cx: &mut Context<Self>) {
+         if self.update_task.is_some() && !select_first_after_update {
+             return;
+@@ -2034,6 +2138,7 @@ impl Sidebar {
+         self.rebuild_contents(cx);
+         self.refresh_refilled_draft_times(cx);
+         self.refresh_draft_editor_observations(cx);
++        self.ensure_activity_timer(cx);
+ 
+         // Preserve measurements for unchanged entries so sticky headers do not flicker.
+         self.apply_list_state_diff(&previous_shapes, multi_workspace.read(cx));
+@@ -2336,9 +2441,7 @@ impl Sidebar {
+         };
+ 
+         let color = cx.theme().colors();
+-        let sidebar_base_bg = color
+-            .title_bar_background
+-            .blend(color.panel_background.opacity(0.25));
++        let sidebar_base_bg = color.sidebar_background;
+ 
+         let base_bg = color.background.blend(sidebar_base_bg);
+ 
+@@ -3236,9 +3339,7 @@ impl Sidebar {
+             .unwrap_or(px(0.));
+ 
+         let color = cx.theme().colors();
+-        let background = color
+-            .title_bar_background
+-            .blend(color.panel_background.opacity(0.2));
++        let background = color.sidebar_background;
+ 
+         let element = v_flex()
+             .absolute()
+@@ -6230,12 +6331,14 @@ impl Sidebar {
+         let id = SharedString::from(format!("thread-entry-{}", ix));
+ 
+         let color = cx.theme().colors();
+-        let sidebar_bg = color
+-            .title_bar_background
+-            .blend(color.panel_background.opacity(0.25));
++        let sidebar_bg = color.sidebar_background;
+ 
+         let timestamp: SharedString = if is_empty_draft {
+             SharedString::default()
++        } else if let Some(activity) =
++            thread_activity_label(thread.status, thread.last_event, Instant::now())
++        {
++            activity.into()
+         } else {
+             format_history_entry_timestamp(Self::thread_display_time(&thread.metadata)).into()
+         };
+@@ -6553,9 +6656,7 @@ impl Sidebar {
+         let timestamp = format_history_entry_timestamp(terminal.metadata.created_at);
+         let is_hovered = self.hovered_thread_index == Some(ix);
+         let color = cx.theme().colors();
+-        let sidebar_bg = color
+-            .title_bar_background
+-            .blend(color.panel_background.opacity(0.25));
++        let sidebar_bg = color.sidebar_background;
+         let metadata = terminal.metadata.clone();
+         let workspace = terminal.workspace.clone();
+         let focus_handle = self.focus_handle.clone();
+@@ -7214,7 +7315,19 @@ impl Sidebar {
+         };
+ 
+         let entry_ix = thread_indices[next_pos];
+-        match &self.contents.entries[entry_ix] {
++        self.activate_list_entry(entry_ix, window, cx);
++    }
++
++    fn activate_list_entry(
++        &mut self,
++        entry_ix: usize,
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) {
++        let Some(entry) = self.contents.entries.get(entry_ix) else {
++            return;
++        };
++        match entry {
+             ListEntry::Thread(thread) => {
+                 let metadata = thread.metadata.clone();
+                 match &thread.workspace {
+@@ -7247,6 +7360,144 @@ impl Sidebar {
+         }
+     }
+ 
++    fn attention_summary(&self) -> AttentionSummary {
++        let mut summary = AttentionSummary::default();
++        // A thread that is busy or failed is not also counted as finished-unread.
++        let mut busy: HashSet<agent_ui::ThreadId> = HashSet::new();
++        for (status, thread_id) in self.live_thread_statuses.values() {
++            match status {
++                AgentThreadStatus::Running => summary.running += 1,
++                AgentThreadStatus::WaitingForConfirmation => summary.waiting += 1,
++                AgentThreadStatus::Error => summary.errored += 1,
++                AgentThreadStatus::Completed => continue,
++            }
++            busy.insert(*thread_id);
++        }
++        summary.unread = self
++            .contents
++            .notified_threads
++            .iter()
++            .filter(|id| !busy.contains(id))
++            .count()
++            + self.contents.notified_terminals.len();
++        summary
++    }
++
++    fn attention_class(&self, entry: &ListEntry) -> Option<AttentionClass> {
++        match entry {
++            ListEntry::Thread(thread) => match thread.status {
++                AgentThreadStatus::WaitingForConfirmation => Some(AttentionClass::Waiting),
++                AgentThreadStatus::Error => Some(AttentionClass::Error),
++                AgentThreadStatus::Running => None,
++                AgentThreadStatus::Completed => self
++                    .contents
++                    .is_thread_notified(&thread.metadata.thread_id)
++                    .then_some(AttentionClass::Unread),
++            },
++            ListEntry::Terminal(terminal) => self
++                .contents
++                .is_terminal_notified(terminal.metadata.terminal_id)
++                .then_some(AttentionClass::Unread),
++            ListEntry::ProjectHeader { .. } => None,
++        }
++    }
++
++    /// Collapsed groups hide their rows, so the ones holding a thread that needs the user
++    /// must be expanded before that thread can be activated.
++    fn collapsed_groups_needing_attention(&self, cx: &App) -> Vec<ProjectGroupKey> {
++        let errored: HashSet<agent_ui::ThreadId> = self
++            .live_thread_statuses
++            .values()
++            .filter(|(status, _)| *status == AgentThreadStatus::Error)
++            .map(|(_, thread_id)| *thread_id)
++            .collect();
++        let thread_store = ThreadMetadataStore::global(cx);
++        let store = thread_store.read(cx);
++        self.contents
++            .entries
++            .iter()
++            .filter_map(|entry| {
++                let ListEntry::ProjectHeader {
++                    key,
++                    waiting_thread_count,
++                    has_notifications,
++                    ..
++                } = entry
++                else {
++                    return None;
++                };
++                if !self.is_group_collapsed(key, cx) {
++                    return None;
++                }
++                let host = key.host();
++                let has_error = !errored.is_empty()
++                    && store
++                        .entries_for_main_worktree_path(key.path_list(), host.as_ref())
++                        .chain(store.entries_for_path(key.path_list(), host.as_ref()))
++                        .any(|metadata| errored.contains(&metadata.thread_id));
++                (*waiting_thread_count > 0 || *has_notifications || has_error).then(|| key.clone())
++            })
++            .collect()
++    }
++
++    pub fn focus_next_thread_needing_attention(
++        &mut self,
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) {
++        // The count in the summary covers every live thread; a search filter hides rows, so it
++        // is cleared first or the button would promise threads that this jump cannot find.
++        let cleared_filter = self.reset_filter_editor_text(window, cx);
++        let collapsed = self.collapsed_groups_needing_attention(cx);
++        if cleared_filter || !collapsed.is_empty() {
++            for key in &collapsed {
++                self.set_group_expanded(key, true, cx);
++            }
++            // Synchronous: the rows of the expanded groups must exist before candidates are listed.
++            self.update_entries(cx);
++        }
++
++        let candidates = self.attention_candidates();
++
++        if candidates.is_empty() {
++            if let Some(workspace) = self.active_workspace(cx) {
++                workspace.update(cx, |workspace, cx| {
++                    let toast = StatusToast::new("No threads need you", cx, |this, _cx| {
++                        this.icon(
++                            Icon::new(IconName::Check)
++                                .size(IconSize::Small)
++                                .color(Color::Muted),
++                        )
++                    });
++                    workspace.toggle_status_toast(toast, cx);
++                });
++            }
++            return;
++        }
++
++        let current = self.active_entry.as_ref().and_then(|active| {
++            candidates.iter().position(|&(_, ix)| {
++                self.contents
++                    .entries
++                    .get(ix)
++                    .is_some_and(|entry| active.matches_entry(entry))
++            })
++        });
++        let next = current.map_or(0, |position| (position + 1) % candidates.len());
++        if let Some(&(_, entry_ix)) = candidates.get(next) {
++            self.activate_list_entry(entry_ix, window, cx);
++        }
++    }
++
++    fn on_next_thread_needing_attention(
++        &mut self,
++        _: &NextThreadNeedingAttention,
++        window: &mut Window,
++        cx: &mut Context<Self>,
++    ) {
++        self.focus_next_thread_needing_attention(window, cx);
++    }
++
+     fn on_next_thread(&mut self, _: &NextThread, window: &mut Window, cx: &mut Context<Self>) {
+         self.cycle_thread_impl(true, window, cx);
+     }
+@@ -7306,6 +7557,29 @@ impl Sidebar {
+         })
+     }
+ 
++    fn render_chat_title(&self, window: &Window, cx: &App) -> impl IntoElement {
++        let colors = cx.theme().colors();
++        let background = if window.is_window_active() {
++            colors.title_bar_background
++        } else {
++            colors.title_bar_inactive_background
++        };
++        ui::on_plate(
++            colors.title_bar_foreground,
++            h_flex()
++                .h(platform_title_bar_height(window))
++                .bg(background)
++                .px_3()
++                .gap_2()
++                .child(Icon::new(IconName::Code))
++                .child(
++                    Label::new(option_env!("COMMUNITY_NAME").unwrap_or("Community"))
++                        .weight(gpui::FontWeight::BOLD)
++                        .truncate(),
++                ),
++        )
++    }
++
+     fn render_sidebar_header(
+         &self,
+         no_open_projects: bool,
+@@ -7483,6 +7757,116 @@ impl Sidebar {
+             .child(self.render_recent_projects_button(cx))
+     }
+ 
++    fn attention_candidates(&self) -> Vec<(AttentionClass, usize)> {
++        let mut candidates: Vec<_> = self
++            .contents
++            .entries
++            .iter()
++            .enumerate()
++            .filter_map(|(index, entry)| Some((self.attention_class(entry)?, index)))
++            .collect();
++        candidates.sort_unstable();
++        candidates
++    }
++
++    fn render_attention_inbox(&self, cx: &mut Context<Self>) -> Option<impl IntoElement> {
++        let summary = self.attention_summary();
++        if summary.running + summary.waiting + summary.errored + summary.unread == 0 {
++            return None;
++        }
++        let mut inbox = v_flex()
++            .px_2()
++            .py_1()
++            .border_b_1()
++            .border_color(cx.theme().colors().border)
++            .child(self.render_attention_summary(cx));
++        for (class, index) in self.attention_candidates().into_iter().take(3) {
++            let ListEntry::Thread(thread) = &self.contents.entries[index] else {
++                continue;
++            };
++            let thread_id = thread.metadata.thread_id;
++            let (icon, label, color) = match class {
++                AttentionClass::Waiting => (IconName::Warning, "Reply", Color::Warning),
++                AttentionClass::Error => (IconName::Close, "Failed", Color::Error),
++                AttentionClass::Unread => (IconName::Circle, "Unread", Color::Accent),
++            };
++            inbox = inbox.child(
++                h_flex().id(("attention-row", index)).w_full().gap_1p5().p_1()
++                    .cursor_pointer()
++                    .hover(|row| row.bg(cx.theme().colors().ghost_element_hover))
++                    .child(Icon::new(icon).size(IconSize::Small).color(color))
++                    .child(div().flex_1().min_w_0().child(Label::new(thread.metadata.display_title()).truncate()))
++                    .child(Label::new(label).size(LabelSize::Small).color(color))
++                    .on_click(cx.listener(move |this, _, window, cx| {
++                        // Events can reorder the list between layout and the click.
++                        if let Some(current) = this.contents.entries.iter().position(|entry|
++                            matches!(entry, ListEntry::Thread(item) if item.metadata.thread_id == thread_id))
++                        {
++                            this.activate_list_entry(current, window, cx);
++                        }
++                    })),
++            );
++        }
++        Some(inbox)
++    }
++
++    fn render_attention_summary(&self, cx: &mut Context<Self>) -> impl IntoElement {
++        let AttentionSummary {
++            running,
++            waiting,
++            errored,
++            unread,
++        } = self.attention_summary();
++        let needs = waiting + errored + unread;
++        h_flex()
++            .flex_1()
++            .min_w_0()
++            .gap_1p5()
++            .justify_center()
++            .when(running > 0, |this| {
++                this.child(
++                    Label::new(format!("{running} running"))
++                        .size(LabelSize::Small)
++                        .color(Color::Muted),
++                )
++            })
++            .when(needs > 0, |this| {
++                // Same icons as the thread rows.
++                let (icon, color) = if waiting > 0 {
++                    (IconName::Warning, Color::Warning)
++                } else if errored > 0 {
++                    (IconName::Close, Color::Error)
++                } else {
++                    (IconName::Circle, Color::Accent)
++                };
++                let count = if needs > 99 {
++                    "99+".to_string()
++                } else {
++                    needs.to_string()
++                };
++                this.child(
++                    Button::new("needs-you", format!("Needs you {count}"))
++                        .label_size(LabelSize::Small)
++                        .start_icon(Icon::new(icon).size(IconSize::Small).color(color))
++                        .aria_label(format!("{needs} threads need you. Go to the next one."))
++                        .tab_index(0isize)
++                        .tooltip(move |_window, cx| {
++                            Tooltip::with_meta(
++                                "Go to Next Thread That Needs You",
++                                Some(&NextThreadNeedingAttention),
++                                format!(
++                                    "{waiting} waiting for confirmation · {errored} failed · {unread} finished, unread"
++                                ),
++                                cx,
++                            )
++                        })
++                        .on_click(cx.listener(|this, _, window, cx| {
++                            this.focus_next_thread_needing_attention(window, cx)
++                        })),
++                )
++            })
++    }
++
+     fn active_workspace(&self, cx: &App) -> Option<Entity<Workspace>> {
+         self.multi_workspace
+             .upgrade()
+@@ -7876,9 +8260,7 @@ impl Render for Sidebar {
+         let sticky_header = self.render_sticky_header(window, cx);
+ 
+         let color = cx.theme().colors();
+-        let bg = color
+-            .title_bar_background
+-            .blend(color.panel_background.opacity(0.25));
++        let bg = color.sidebar_background;
+ 
+         let no_open_projects = !self.contents.has_open_projects;
+         let no_search_results = self.contents.entries.is_empty();
+@@ -7911,6 +8293,7 @@ impl Render for Sidebar {
+             .on_action(cx.listener(Self::on_previous_project))
+             .on_action(cx.listener(Self::on_next_thread))
+             .on_action(cx.listener(Self::on_previous_thread))
++            .on_action(cx.listener(Self::on_next_thread_needing_attention))
+             .on_action(cx.listener(|this, _: &OpenRecent, window, cx| {
+                 this.recent_projects_popover_handle.toggle(window, cx);
+             }))
+@@ -7963,7 +8346,12 @@ impl Render for Sidebar {
+             .border_color(color.border)
+             .map(|this| match &self.view {
+                 SidebarView::ThreadList => this
++                    .when(
++                        cfg!(target_os = "linux") && self.side(cx) == SidebarSide::Left,
++                        |sidebar| sidebar.child(self.render_chat_title(window, cx)),
++                    )
+                     .child(self.render_sidebar_header(no_open_projects, window, cx))
++                    .children(self.render_attention_inbox(cx))
+                     .map(|this| {
+                         if no_open_projects {
+                             this.child(self.render_empty_state(cx))
+@@ -8058,6 +8446,7 @@ fn all_thread_infos_for_workspace(
+             };
+ 
+             let diff_stats = thread.action_log().read(cx).diff_stats(cx);
++            let last_event = conversation_view.read(cx).updated_at(cx);
+ 
+             Some(ActiveThreadInfo {
+                 session_id,
+@@ -8068,12 +8457,39 @@ fn all_thread_infos_for_workspace(
+                 is_background,
+                 is_title_generating,
+                 diff_stats,
++                last_event,
+             })
+         });
+ 
+     Some(threads).into_iter().flatten()
+ }
+ 
++pub fn next_thread_needing_attention(
++    workspace: &mut Workspace,
++    _: &NextThreadNeedingAttention,
++    window: &mut gpui::Window,
++    cx: &mut gpui::Context<Workspace>,
++) {
++    let Some(multi_workspace) = workspace.multi_workspace().and_then(|weak| weak.upgrade()) else {
++        return;
++    };
++    let Some(sidebar) = multi_workspace
++        .read(cx)
++        .sidebar()
++        .and_then(|handle| handle.to_any().downcast::<Sidebar>().ok())
++    else {
++        log::info!("next thread needing attention: the sidebar has not been created yet");
++        return;
++    };
++    // This handler runs inside a Workspace update and activating a thread updates the
++    // Workspace again; deferring avoids the double-update panic.
++    window.defer(cx, move |window, cx| {
++        sidebar.update(cx, |sidebar, cx| {
++            sidebar.focus_next_thread_needing_attention(window, cx)
++        });
++    });
++}
++
+ pub fn dump_workspace_info(
+     workspace: &mut Workspace,
+     _: &DumpWorkspaceInfo,
+diff --git a/crates/sidebar/src/sidebar_tests.rs b/crates/sidebar/src/sidebar_tests.rs
+index 9d1a0ab..e935cec 100644
+--- a/crates/sidebar/src/sidebar_tests.rs
++++ b/crates/sidebar/src/sidebar_tests.rs
+@@ -1175,6 +1175,7 @@ async fn test_neighboring_activatable_entry_stays_within_project(cx: &mut TestAp
+             highlight_positions: Vec::new(),
+             worktrees: Vec::new(),
+             diff_stats: DiffStats::default(),
++            last_event: None,
+         }))
+     };
+ 
+@@ -1267,6 +1268,7 @@ async fn test_visible_entries_as_strings(cx: &mut TestAppContext) {
+                 highlight_positions: Vec::new(),
+                 worktrees: Vec::new(),
+                 diff_stats: DiffStats::default(),
++                last_event: None,
+             })),
+             // Active thread with Running status
+             ListEntry::Thread(Arc::new(ThreadEntry {
+@@ -1294,6 +1296,7 @@ async fn test_visible_entries_as_strings(cx: &mut TestAppContext) {
+                 highlight_positions: Vec::new(),
+                 worktrees: Vec::new(),
+                 diff_stats: DiffStats::default(),
++                last_event: None,
+             })),
+             // Active thread with Error status
+             ListEntry::Thread(Arc::new(ThreadEntry {
+@@ -1321,6 +1324,7 @@ async fn test_visible_entries_as_strings(cx: &mut TestAppContext) {
+                 highlight_positions: Vec::new(),
+                 worktrees: Vec::new(),
+                 diff_stats: DiffStats::default(),
++                last_event: None,
+             })),
+             // Thread with WaitingForConfirmation status, not active
+             // remote_connection: None,
+@@ -1349,6 +1353,7 @@ async fn test_visible_entries_as_strings(cx: &mut TestAppContext) {
+                 highlight_positions: Vec::new(),
+                 worktrees: Vec::new(),
+                 diff_stats: DiffStats::default(),
++                last_event: None,
+             })),
+             // Background thread that completed (should show notification)
+             // remote_connection: None,
+@@ -1377,6 +1382,7 @@ async fn test_visible_entries_as_strings(cx: &mut TestAppContext) {
+                 highlight_positions: Vec::new(),
+                 worktrees: Vec::new(),
+                 diff_stats: DiffStats::default(),
++                last_event: None,
+             })),
+             // Collapsed project header
+             ListEntry::ProjectHeader {
+@@ -15240,3 +15246,42 @@ async fn test_find_or_create_workspace_returns_the_created_remote_workspace(
+         "the local workspace should have re-activated during the open"
+     );
+ }
++
++#[test]
++fn test_thread_activity_label_reports_quiet_and_waiting_time() {
++    let now = Instant::now();
++    let ago = |minutes: u64| now.checked_sub(Duration::from_secs(minutes * 60));
++
++    assert_eq!(
++        thread_activity_label(AgentThreadStatus::Running, ago(2), now).as_deref(),
++        Some("running")
++    );
++    assert_eq!(
++        thread_activity_label(AgentThreadStatus::Running, None, now).as_deref(),
++        Some("running")
++    );
++    assert_eq!(
++        thread_activity_label(AgentThreadStatus::Running, ago(12), now).as_deref(),
++        Some("no events 12m")
++    );
++    assert_eq!(
++        thread_activity_label(AgentThreadStatus::Running, ago(150), now).as_deref(),
++        Some("no events 2h")
++    );
++    assert_eq!(
++        thread_activity_label(AgentThreadStatus::WaitingForConfirmation, ago(25), now).as_deref(),
++        Some("waiting 25m")
++    );
++    assert_eq!(
++        thread_activity_label(AgentThreadStatus::WaitingForConfirmation, ago(0), now).as_deref(),
++        Some("waiting 1m")
++    );
++    assert_eq!(
++        thread_activity_label(AgentThreadStatus::Completed, ago(30), now),
++        None
++    );
++    assert_eq!(
++        thread_activity_label(AgentThreadStatus::Error, ago(30), now),
++        None
++    );
++}
+diff --git a/crates/theme/src/default_colors.rs b/crates/theme/src/default_colors.rs
+index b52e855..ee0c248 100644
+--- a/crates/theme/src/default_colors.rs
++++ b/crates/theme/src/default_colors.rs
+@@ -63,6 +63,7 @@ impl ThemeColors {
+             element_hover: neutral().light_alpha().step_4(),
+             element_active: neutral().light_alpha().step_5(),
+             element_selected: neutral().light_alpha().step_5(),
++            element_selected_foreground: neutral().light().step_12(),
+             element_disabled: neutral().light_alpha().step_3(),
+             element_selection_background: blue().light().step_3().alpha(0.25),
+             drop_target_background: blue().light_alpha().step_2(),
+@@ -86,10 +87,14 @@ impl ThemeColors {
+             status_bar_background: neutral().light().step_2(),
+             title_bar_background: neutral().light().step_2(),
+             title_bar_inactive_background: neutral().light().step_3(),
++            title_bar_foreground: neutral().light().step_12(),
++            status_bar_foreground: neutral().light().step_12(),
++            sidebar_background: neutral().light().step_2(),
+             toolbar_background: neutral().light().step_1(),
+             tab_bar_background: neutral().light().step_2(),
+             tab_inactive_background: neutral().light().step_2(),
+             tab_active_background: neutral().light().step_1(),
++            tab_active_foreground: neutral().light().step_12(),
+             search_match_background: neutral().light().step_5(),
+             search_active_match_background: neutral().light().step_7(),
+             panel_background: neutral().light().step_2(),
+@@ -216,6 +221,7 @@ impl ThemeColors {
+             element_hover: neutral().dark_alpha().step_4(),
+             element_active: neutral().dark_alpha().step_5(),
+             element_selected: neutral().dark_alpha().step_5(),
++            element_selected_foreground: neutral().dark().step_12(),
+             element_disabled: neutral().dark_alpha().step_3(),
+             element_selection_background: blue().dark().step_3().alpha(0.25),
+             drop_target_background: blue().dark_alpha().step_2(),
+@@ -239,10 +245,14 @@ impl ThemeColors {
+             status_bar_background: neutral().dark().step_2(),
+             title_bar_background: neutral().dark().step_2(),
+             title_bar_inactive_background: neutral().dark().step_3(),
++            title_bar_foreground: neutral().dark().step_12(),
++            status_bar_foreground: neutral().dark().step_12(),
++            sidebar_background: neutral().dark().step_2(),
+             toolbar_background: neutral().dark().step_1(),
+             tab_bar_background: neutral().dark().step_2(),
+             tab_inactive_background: neutral().dark().step_2(),
+             tab_active_background: neutral().dark().step_1(),
++            tab_active_foreground: neutral().dark().step_12(),
+             search_match_background: neutral().dark().step_5(),
+             search_active_match_background: neutral().dark().step_3(),
+             panel_background: neutral().dark().step_2(),
+diff --git a/crates/theme/src/fallback_themes.rs b/crates/theme/src/fallback_themes.rs
+index 2716eae..acc7093 100644
+--- a/crates/theme/src/fallback_themes.rs
++++ b/crates/theme/src/fallback_themes.rs
+@@ -128,6 +128,7 @@ pub(crate) fn zed_default_dark() -> Theme {
+                 element_hover: hover,
+                 element_active: hsla(220.0 / 360., 11.8 / 100., 20.0 / 100., 1.0),
+                 element_selected: hsla(224.0 / 360., 11.3 / 100., 26.1 / 100., 1.0),
++                element_selected_foreground: hsla(221. / 360., 11. / 100., 86. / 100., 1.0),
+                 element_disabled: SystemColors::default().transparent,
+                 element_selection_background: player.local().selection.alpha(0.25),
+                 drop_target_background: hsla(220.0 / 360., 8.3 / 100., 21.4 / 100., 1.0),
+@@ -151,10 +152,14 @@ pub(crate) fn zed_default_dark() -> Theme {
+                 status_bar_background: bg,
+                 title_bar_background: bg,
+                 title_bar_inactive_background: bg,
++                title_bar_foreground: hsla(221. / 360., 11. / 100., 86. / 100., 1.0),
++                status_bar_foreground: hsla(221. / 360., 11. / 100., 86. / 100., 1.0),
++                sidebar_background: bg,
+                 toolbar_background: editor,
+                 tab_bar_background: bg,
+                 tab_inactive_background: bg,
+                 tab_active_background: editor,
++                tab_active_foreground: hsla(221. / 360., 11. / 100., 86. / 100., 1.0),
+                 search_match_background: bg,
+                 search_active_match_background: bg,
+ 
+diff --git a/crates/theme/src/styles/colors.rs b/crates/theme/src/styles/colors.rs
+index f9ebd44..a64a47f 100644
+--- a/crates/theme/src/styles/colors.rs
++++ b/crates/theme/src/styles/colors.rs
+@@ -51,6 +51,8 @@ pub struct ThemeColors {
+     ///
+     /// This could include a selected checkbox, a toggleable button that is toggled on, etc.
+     pub element_selected: Hsla,
++    /// Text and icons drawn on a selected element (`element_selected` or `ghost_element_selected`).
++    pub element_selected_foreground: Hsla,
+     /// Background Color. Used for the background of selections in a UI element.
+     pub element_selection_background: Hsla,
+     /// Background Color. Used for the disabled state of an element that should have a different background than the surface it's on.
+@@ -123,10 +125,18 @@ pub struct ThemeColors {
+     pub status_bar_background: Hsla,
+     pub title_bar_background: Hsla,
+     pub title_bar_inactive_background: Hsla,
++    /// Text and icons drawn on the title bar, which a theme may fill with a loud color.
++    pub title_bar_foreground: Hsla,
++    /// Text and icons drawn on the status bar.
++    pub status_bar_foreground: Hsla,
++    /// Background of the agent threads sidebar.
++    pub sidebar_background: Hsla,
+     pub toolbar_background: Hsla,
+     pub tab_bar_background: Hsla,
+     pub tab_inactive_background: Hsla,
+     pub tab_active_background: Hsla,
++    /// Text and icons drawn on the active tab.
++    pub tab_active_foreground: Hsla,
+     pub search_match_background: Hsla,
+     pub search_active_match_background: Hsla,
+     pub panel_background: Hsla,
+@@ -357,6 +367,7 @@ pub enum ThemeColorField {
+     ElementHover,
+     ElementActive,
+     ElementSelected,
++    ElementSelectedForeground,
+     ElementDisabled,
+     DropTargetBackground,
+     DropTargetBorder,
+@@ -378,10 +389,14 @@ pub enum ThemeColorField {
+     StatusBarBackground,
+     TitleBarBackground,
+     TitleBarInactiveBackground,
++    TitleBarForeground,
++    StatusBarForeground,
++    SidebarBackground,
+     ToolbarBackground,
+     TabBarBackground,
+     TabInactiveBackground,
+     TabActiveBackground,
++    TabActiveForeground,
+     SearchMatchBackground,
+     SearchActiveMatchBackground,
+     PanelBackground,
+@@ -473,6 +488,7 @@ impl ThemeColors {
+             ThemeColorField::ElementHover => self.element_hover,
+             ThemeColorField::ElementActive => self.element_active,
+             ThemeColorField::ElementSelected => self.element_selected,
++            ThemeColorField::ElementSelectedForeground => self.element_selected_foreground,
+             ThemeColorField::ElementDisabled => self.element_disabled,
+             ThemeColorField::DropTargetBackground => self.drop_target_background,
+             ThemeColorField::DropTargetBorder => self.drop_target_border,
+@@ -494,10 +510,14 @@ impl ThemeColors {
+             ThemeColorField::StatusBarBackground => self.status_bar_background,
+             ThemeColorField::TitleBarBackground => self.title_bar_background,
+             ThemeColorField::TitleBarInactiveBackground => self.title_bar_inactive_background,
++            ThemeColorField::TitleBarForeground => self.title_bar_foreground,
++            ThemeColorField::StatusBarForeground => self.status_bar_foreground,
++            ThemeColorField::SidebarBackground => self.sidebar_background,
+             ThemeColorField::ToolbarBackground => self.toolbar_background,
+             ThemeColorField::TabBarBackground => self.tab_bar_background,
+             ThemeColorField::TabInactiveBackground => self.tab_inactive_background,
+             ThemeColorField::TabActiveBackground => self.tab_active_background,
++            ThemeColorField::TabActiveForeground => self.tab_active_foreground,
+             ThemeColorField::SearchMatchBackground => self.search_match_background,
+             ThemeColorField::SearchActiveMatchBackground => self.search_active_match_background,
+             ThemeColorField::PanelBackground => self.panel_background,
+diff --git a/crates/theme_settings/src/schema.rs b/crates/theme_settings/src/schema.rs
+index 904c216..6b1735e 100644
+--- a/crates/theme_settings/src/schema.rs
++++ b/crates/theme_settings/src/schema.rs
+@@ -269,6 +269,14 @@ pub fn theme_colors_refinement(
+         .scrollbar_thumb_border
+         .as_ref()
+         .and_then(|color| try_parse_color(color).ok());
++    let text = this
++        .text
++        .as_ref()
++        .and_then(|color| try_parse_color(color).ok());
++    let title_bar_background = this
++        .title_bar_background
++        .as_ref()
++        .and_then(|color| try_parse_color(color).ok());
+     let element_hover = this
+         .element_hover
+         .as_ref()
+@@ -356,6 +364,12 @@ pub fn theme_colors_refinement(
+             .element_selected
+             .as_ref()
+             .and_then(|color| try_parse_color(color).ok()),
++        // Foreground keys fall back to the theme's own `text`, so themes that predate them keep their look.
++        element_selected_foreground: this
++            .element_selected_foreground
++            .as_ref()
++            .and_then(|color| try_parse_color(color).ok())
++            .or(text),
+         element_disabled: this
+             .element_disabled
+             .as_ref()
+@@ -392,10 +406,7 @@ pub fn theme_colors_refinement(
+             .ghost_element_disabled
+             .as_ref()
+             .and_then(|color| try_parse_color(color).ok()),
+-        text: this
+-            .text
+-            .as_ref()
+-            .and_then(|color| try_parse_color(color).ok()),
++        text,
+         text_muted: this
+             .text_muted
+             .as_ref()
+@@ -440,14 +451,28 @@ pub fn theme_colors_refinement(
+             .status_bar_background
+             .as_ref()
+             .and_then(|color| try_parse_color(color).ok()),
+-        title_bar_background: this
+-            .title_bar_background
+-            .as_ref()
+-            .and_then(|color| try_parse_color(color).ok()),
++        title_bar_background,
+         title_bar_inactive_background: this
+             .title_bar_inactive_background
+             .as_ref()
+             .and_then(|color| try_parse_color(color).ok()),
++        title_bar_foreground: this
++            .title_bar_foreground
++            .as_ref()
++            .and_then(|color| try_parse_color(color).ok())
++            .or(text),
++        status_bar_foreground: this
++            .status_bar_foreground
++            .as_ref()
++            .and_then(|color| try_parse_color(color).ok())
++            .or(text),
++        sidebar_background: this
++            .sidebar_background
++            .as_ref()
++            .and_then(|color| try_parse_color(color).ok())
++            .or(title_bar_background
++                .zip(panel_background)
++                .map(|(title_bar, panel)| title_bar.blend(panel.opacity(0.25)))),
+         toolbar_background: this
+             .toolbar_background
+             .as_ref()
+@@ -464,6 +489,11 @@ pub fn theme_colors_refinement(
+             .tab_active_background
+             .as_ref()
+             .and_then(|color| try_parse_color(color).ok()),
++        tab_active_foreground: this
++            .tab_active_foreground
++            .as_ref()
++            .and_then(|color| try_parse_color(color).ok())
++            .or(text),
+         search_match_background,
+         search_active_match_background,
+         panel_background,
+diff --git a/crates/theme_settings/src/settings.rs b/crates/theme_settings/src/settings.rs
+index d9a3270..6ff3b8d 100644
+--- a/crates/theme_settings/src/settings.rs
++++ b/crates/theme_settings/src/settings.rs
+@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
+ pub use settings::{FontFamilyName, IconThemeName, ThemeAppearanceMode, ThemeName};
+ use settings::{IntoGpui, RegisterSetting, Settings, SettingsContent};
+ use std::sync::Arc;
+-use theme::{Appearance, DEFAULT_ICON_THEME_NAME, SyntaxTheme, Theme, UiDensity};
++use theme::{Appearance, DEFAULT_ICON_THEME_NAME, SyntaxTheme, Theme, ThemeMeta, UiDensity};
+ 
+ const MIN_FONT_SIZE: Pixels = px(6.0);
+ const MAX_FONT_SIZE: Pixels = px(100.0);
+@@ -312,17 +312,87 @@ pub fn set_icon_theme(
+     }
+ }
+ 
++/// The light and dark themes a single static theme turns into when the mode is toggled.
++#[derive(Debug, Clone, PartialEq, Eq)]
++pub struct ThemePair {
++    pub light: SharedString,
++    pub dark: SharedString,
++}
++
++/// Finds the pair for the theme `name`: the theme itself on its own side, and on the other side the
++/// theme of the other appearance from the same family ("One Light" / "One Dark", "Agentice Paper" /
++/// "Agentice Graphite"), so toggling the mode keeps the user inside their theme family.
++///
++/// A family is recognised by name: the other theme is the one whose name swaps "Light" and "Dark",
++/// or else the first, by name, that shares the first word. `None` when there is no such theme.
++pub fn theme_pair_for(
++    name: &str,
++    appearance: Appearance,
++    themes: &[ThemeMeta],
++) -> Option<ThemePair> {
++    let swapped = match appearance {
++        Appearance::Light => name.replace("Light", "Dark"),
++        Appearance::Dark => name.replace("Dark", "Light"),
++    };
++    let family = name.split_whitespace().next()?;
++    let mut others: Vec<&ThemeMeta> = themes
++        .iter()
++        .filter(|theme| theme.appearance != appearance)
++        .collect();
++    others.sort_by(|a, b| a.name.cmp(&b.name));
++    let other = others
++        .iter()
++        .find(|theme| theme.name.as_ref() == swapped)
++        .or_else(|| {
++            others
++                .iter()
++                .find(|theme| theme.name.split_whitespace().next() == Some(family))
++        })?
++        .name
++        .clone();
++    let this = SharedString::from(name.to_string());
++    Some(match appearance {
++        Appearance::Light => ThemePair {
++            light: this,
++            dark: other,
++        },
++        Appearance::Dark => ThemePair {
++            light: other,
++            dark: this,
++        },
++    })
++}
++
+ /// Sets the mode for the theme.
+ pub fn set_mode(content: &mut SettingsContent, mode: ThemeAppearanceMode) {
++    set_mode_in_pair(content, mode, None)
++}
++
++/// Sets the mode for the theme. A single static theme first becomes the light/dark `pair` (from
++/// [`theme_pair_for`]); without a pair it becomes the default light and dark themes.
++pub fn set_mode_in_pair(
++    content: &mut SettingsContent,
++    mode: ThemeAppearanceMode,
++    pair: Option<ThemePair>,
++) {
+     let theme = content.theme.as_mut();
+ 
+     if let Some(selection) = theme.theme.as_mut() {
+         match selection {
+             settings::ThemeSelection::Static(_) => {
++                let (light, dark) = match pair {
++                    Some(pair) => (pair.light.to_string(), pair.dark.to_string()),
++                    None => (
++                        settings::DEFAULT_LIGHT_THEME.to_string(),
++                        settings::DEFAULT_DARK_THEME.to_string(),
++                    ),
++                };
++                // The requested mode, not "system": the press that turns a static theme into a pair
++                // must switch the appearance like every later press does.
+                 *selection = settings::ThemeSelection::Dynamic {
+-                    mode: ThemeAppearanceMode::System,
+-                    light: ThemeName(settings::DEFAULT_LIGHT_THEME.into()),
+-                    dark: ThemeName(settings::DEFAULT_DARK_THEME.into()),
++                    mode,
++                    light: ThemeName(light.into()),
++                    dark: ThemeName(dark.into()),
+                 };
+             }
+             settings::ThemeSelection::Dynamic {
+@@ -765,3 +835,74 @@ impl settings::Settings for ThemeSettings {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod theme_pair_tests {
++    use super::*;
++
++    fn meta(name: &'static str, appearance: Appearance) -> ThemeMeta {
++        ThemeMeta {
++            name: name.into(),
++            appearance,
++        }
++    }
++
++    fn themes() -> Vec<ThemeMeta> {
++        vec![
++            meta("One Light", Appearance::Light),
++            meta("One Dark", Appearance::Dark),
++            meta("Agentice Paper", Appearance::Light),
++            meta("Agentice Graphite", Appearance::Dark),
++            meta("Ayu Dark", Appearance::Dark),
++            meta("Ayu Mirage", Appearance::Dark),
++            meta("Ayu Light", Appearance::Light),
++        ]
++    }
++
++    #[test]
++    fn a_static_theme_keeps_its_family() {
++        assert_eq!(
++            theme_pair_for("Agentice Graphite", Appearance::Dark, &themes()),
++            Some(ThemePair {
++                light: "Agentice Paper".into(),
++                dark: "Agentice Graphite".into(),
++            })
++        );
++        assert_eq!(
++            theme_pair_for("Agentice Paper", Appearance::Light, &themes()),
++            Some(ThemePair {
++                light: "Agentice Paper".into(),
++                dark: "Agentice Graphite".into(),
++            })
++        );
++        assert_eq!(
++            theme_pair_for("Ayu Mirage", Appearance::Dark, &themes()),
++            Some(ThemePair {
++                light: "Ayu Light".into(),
++                dark: "Ayu Mirage".into(),
++            })
++        );
++        assert_eq!(
++            theme_pair_for("Solo Dark", Appearance::Dark, &themes()),
++            None
++        );
++    }
++
++    #[test]
++    fn toggling_a_static_theme_switches_mode_and_keeps_the_pair() {
++        let mut content = SettingsContent::default();
++        content.theme.as_mut().theme = Some(settings::ThemeSelection::Static(ThemeName(
++            "Agentice Graphite".into(),
++        )));
++        let pair = theme_pair_for("Agentice Graphite", Appearance::Dark, &themes());
++        set_mode_in_pair(&mut content, ThemeAppearanceMode::Light, pair);
++        assert_eq!(
++            content.theme.as_mut().theme,
++            Some(settings::ThemeSelection::Dynamic {
++                mode: ThemeAppearanceMode::Light,
++                light: ThemeName("Agentice Paper".into()),
++                dark: ThemeName("Agentice Graphite".into()),
++            })
++        );
++    }
++}
+diff --git a/crates/theme_settings/src/theme_settings.rs b/crates/theme_settings/src/theme_settings.rs
+index f56a46b..3b3aad2 100644
+--- a/crates/theme_settings/src/theme_settings.rs
++++ b/crates/theme_settings/src/theme_settings.rs
+@@ -30,13 +30,14 @@ use crate::settings::adjust_buffer_font_size;
+ pub use crate::settings::{
+     AgentBufferFontSize, AgentUiFontSize, BufferLineHeight, FontFamilyName,
+     GitCommitBufferFontSize, IconThemeName, IconThemeSelection, MarkdownPreviewFontSize,
+-    ThemeAppearanceMode, ThemeName, ThemeSelection, ThemeSettings, adjust_agent_buffer_font_size,
+-    adjust_agent_ui_font_size, adjust_git_commit_buffer_font_size,
++    ThemeAppearanceMode, ThemeName, ThemePair, ThemeSelection, ThemeSettings,
++    adjust_agent_buffer_font_size, adjust_agent_ui_font_size, adjust_git_commit_buffer_font_size,
+     adjust_markdown_preview_font_size, adjust_ui_font_size, adjusted_font_size, appearance_to_mode,
+     buffer_line_height_from_settings, clamp_font_size, default_theme,
+     observe_buffer_font_size_adjustment, reset_agent_buffer_font_size, reset_agent_ui_font_size,
+     reset_buffer_font_size, reset_git_commit_buffer_font_size, reset_markdown_preview_font_size,
+-    reset_ui_font_size, set_icon_theme, set_mode, set_theme, setup_ui_font,
++    reset_ui_font_size, set_icon_theme, set_mode, set_mode_in_pair, set_theme, setup_ui_font,
++    theme_pair_for,
+ };
+ pub use theme::UiDensity;
+ 
+diff --git a/crates/title_bar/src/title_bar.rs b/crates/title_bar/src/title_bar.rs
+index a317eb4..881988a 100644
+--- a/crates/title_bar/src/title_bar.rs
++++ b/crates/title_bar/src/title_bar.rs
+@@ -403,6 +403,7 @@ impl Render for TitleBar {
+                             ),
+                     )
+                 })
++                .child(self.render_theme_mode_button(cx))
+                 .when(TitleBarSettings::get_global(cx).show_user_menu, |this| {
+                     this.child(self.render_user_menu_button(cx))
+                 })
+@@ -427,7 +428,8 @@ impl Render for TitleBar {
+             v_flex()
+                 .w_full()
+                 .child(self.platform_titlebar.clone().into_any_element())
+-                .child(
++                .child(ui::on_plate(
++                    cx.theme().colors().title_bar_foreground,
+                     h_flex()
+                         .bg(title_bar_color)
+                         .h(height)
+@@ -435,7 +437,7 @@ impl Render for TitleBar {
+                         .justify_between()
+                         .w_full()
+                         .children(children),
+-                )
++                ))
+                 .into_any_element()
+         } else {
+             self.platform_titlebar.update(cx, |this, _| {
+@@ -448,6 +450,24 @@ impl Render for TitleBar {
+ }
+ 
+ impl TitleBar {
++    /// Light/dark switch in plain sight: the icon shows the current appearance, the tooltip names
++    /// the next one and its key binding. The choice is written to settings like the keyboard toggle.
++    fn render_theme_mode_button(&self, cx: &App) -> impl IntoElement {
++        let (icon, tooltip) = match cx.theme().appearance() {
++            theme::Appearance::Light => (IconName::Sun, "Switch to Dark Theme"),
++            theme::Appearance::Dark => (IconName::Moon, "Switch to Light Theme"),
++        };
++        IconButton::new("theme-mode", icon)
++            .icon_size(IconSize::Small)
++            .aria_label(tooltip)
++            .tooltip(move |_window, cx| {
++                Tooltip::for_action(tooltip, &zed_actions::theme::ToggleMode, cx)
++            })
++            .on_click(|_, window, cx| {
++                window.dispatch_action(Box::new(zed_actions::theme::ToggleMode), cx);
++            })
++    }
++
+     pub fn new(
+         id: impl Into<ElementId>,
+         workspace: &Workspace,
+diff --git a/crates/ui/src/components/ai/thread_item.rs b/crates/ui/src/components/ai/thread_item.rs
+index caf36f4..430f012 100644
+--- a/crates/ui/src/components/ai/thread_item.rs
++++ b/crates/ui/src/components/ai/thread_item.rs
+@@ -1,4 +1,7 @@
+-use crate::{CommonAnimationExt, DiffStat, GradientFade, HighlightedLabel, Tooltip, prelude::*};
++use crate::{
++    CommonAnimationExt, DiffStat, GradientFade, HighlightedLabel, Tooltip, maybe_on_plate,
++    prelude::*,
++};
+ 
+ use gpui::{
+     Animation, AnimationExt, ClickEvent, Hsla, MouseButton, SharedString,
+@@ -256,22 +259,26 @@ impl RenderOnce for ThreadItem {
+         // fade into, so it renders as a visible patch; truncate the title instead.
+         let opaque_window =
+             cx.theme().window_background_appearance() == WindowBackgroundAppearance::Opaque;
+-        let sidebar_base_bg = color
+-            .title_bar_background
+-            .blend(color.panel_background.opacity(0.25));
++        let sidebar_base_bg = color.sidebar_background;
+ 
+         let raw_bg = self.base_bg.unwrap_or(sidebar_base_bg);
+         let apparent_bg = color.background.blend(raw_bg);
+ 
++        // The selected thread is a plate like any selected row: it stays a plate under the pointer.
+         let base_bg = if self.selected {
+-            apparent_bg.blend(color.element_active)
++            apparent_bg.blend(color.element_selected)
+         } else {
+             apparent_bg
+         };
++        let plate_foreground = self.selected.then_some(color.element_selected_foreground);
+ 
+-        let hover_color = color
+-            .element_active
+-            .blend(color.element_background.opacity(0.2));
++        let hover_color = if self.selected {
++            color.element_selected
++        } else {
++            color
++                .element_active
++                .blend(color.element_background.opacity(0.2))
++        };
+         let hover_bg = apparent_bg.blend(hover_color);
+ 
+         let gradient_overlay = GradientFade::new(base_bg, hover_bg, hover_bg)
+@@ -280,7 +287,8 @@ impl RenderOnce for ThreadItem {
+             .gradient_stop(0.7)
+             .group_name("thread-item");
+ 
+-        let separator_color = Color::Custom(color.text_muted.opacity(0.4));
++        let separator_color =
++            Color::Custom(plate_foreground.unwrap_or(color.text_muted).opacity(0.4));
+         let dot_separator = || {
+             Label::new("•")
+                 .size(LabelSize::Small)
+@@ -424,7 +432,8 @@ impl RenderOnce for ThreadItem {
+             || has_diff_stats
+             || has_timestamp;
+ 
+-        v_flex()
++        let focus_border = plate_foreground.unwrap_or(color.border_focused);
++        let item = v_flex()
+             .id(self.id.clone())
+             .cursor_pointer()
+             .group("thread-item")
+@@ -434,10 +443,10 @@ impl RenderOnce for ThreadItem {
+             .w_full()
+             .py_1()
+             .px_1p5()
+-            .when(self.selected, |s| s.bg(color.element_active))
++            .when(self.selected, |s| s.bg(color.element_selected))
+             .border_1()
+             .border_color(gpui::transparent_black())
+-            .when(self.focused, |s| s.border_color(color.border_focused))
++            .when(self.focused, |s| s.border_color(focus_border))
+             .when(self.rounded, |s| s.rounded_sm())
+             .hover(|s| s.bg(hover_color))
+             .on_hover(self.on_hover)
+@@ -630,7 +639,8 @@ impl RenderOnce for ThreadItem {
+                     _ => gpui::Empty.into_any_element(),
+                 }))
+             })
+-            .when_some(self.on_click, |this, on_click| this.on_click(on_click))
++            .when_some(self.on_click, |this, on_click| this.on_click(on_click));
++        maybe_on_plate(plate_foreground, item)
+     }
+ }
+ 
+@@ -646,9 +656,7 @@ impl Component for ThreadItem {
+ 
+     fn preview(_window: &mut Window, cx: &mut App) -> AnyElement {
+         let color = cx.theme().colors();
+-        let bg = color
+-            .title_bar_background
+-            .blend(color.panel_background.opacity(0.25));
++        let bg = color.sidebar_background;
+ 
+         let container = || {
+             v_flex()
+diff --git a/crates/ui/src/components/button/button_like.rs b/crates/ui/src/components/button/button_like.rs
+index bc7fb9d..c9fe0b0 100644
+--- a/crates/ui/src/components/button/button_like.rs
++++ b/crates/ui/src/components/button/button_like.rs
+@@ -6,7 +6,10 @@ use gpui::{
+ };
+ use smallvec::SmallVec;
+ 
+-use crate::{DynamicSpacing, ElevationIndex, prelude::*};
++use crate::{
++    DynamicSpacing, ElevationIndex, RADIUS_CONTROL, focus_ring, hard_shadow, on_plate,
++    plate_foreground, prelude::*,
++};
+ 
+ /// A trait for buttons that can be Selected. Enables setting the [`ButtonStyle`] of a button when it is selected.
+ pub trait SelectableButton: Toggleable {
+@@ -71,11 +74,13 @@ pub enum TintColor {
+ impl TintColor {
+     fn button_like_style(self, cx: &mut App) -> ButtonLikeStyles {
+         match self {
++            // The accent tint is the brand plate, not the "info" status color: status colors stay
++            // reserved for states.
+             TintColor::Accent => ButtonLikeStyles {
+-                background: cx.theme().status().info_background,
+-                border_color: cx.theme().status().info_border,
+-                label_color: cx.theme().colors().text,
+-                icon_color: cx.theme().colors().text,
++                background: cx.theme().colors().icon_accent,
++                border_color: cx.theme().colors().border,
++                label_color: cx.theme().colors().element_selected_foreground,
++                icon_color: cx.theme().colors().element_selected_foreground,
+             },
+             TintColor::Error => ButtonLikeStyles {
+                 background: cx.theme().status().error_background,
+@@ -123,6 +128,10 @@ impl From<ButtonStyle> for Color {
+ /// The visual appearance of a button.
+ #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy, Default)]
+ pub enum ButtonStyle {
++    /// The one main action of a surface: filled with the accent plate, outlined, with a hard
++    /// shadow that the press removes.
++    Primary,
++
+     /// A filled button with a solid background color. Provides emphasis versus
+     /// the more common subtle button.
+     Filled,
+@@ -197,6 +206,21 @@ pub(crate) struct ButtonLikeStyles {
+     pub icon_color: Hsla,
+ }
+ 
++fn primary_style(cx: &App) -> ButtonLikeStyles {
++    let colors = cx.theme().colors();
++    ButtonLikeStyles {
++        background: colors.icon_accent,
++        border_color: colors.border,
++        label_color: colors.element_selected_foreground,
++        icon_color: colors.element_selected_foreground,
++    }
++}
++
++/// How strongly a plate's foreground tints a hovered or pressed control on that plate.
++const PLATE_REST_OPACITY: f32 = 0.08;
++const PLATE_HOVER_OPACITY: f32 = 0.14;
++const PLATE_ACTIVE_OPACITY: f32 = 0.24;
++
+ fn element_bg_from_elevation(elevation: Option<ElevationIndex>, cx: &mut App) -> Hsla {
+     match elevation {
+         Some(ElevationIndex::Background) => cx.theme().colors().element_background,
+@@ -214,6 +238,7 @@ impl ButtonStyle {
+         cx: &mut App,
+     ) -> ButtonLikeStyles {
+         match self {
++            ButtonStyle::Primary => primary_style(cx),
+             ButtonStyle::Filled => ButtonLikeStyles {
+                 background: element_bg_from_elevation(elevation, cx),
+                 border_color: transparent_black(),
+@@ -260,6 +285,13 @@ impl ButtonStyle {
+         cx: &mut App,
+     ) -> ButtonLikeStyles {
+         match self {
++            ButtonStyle::Primary => {
++                let mut styles = primary_style(cx);
++                styles.background = styles
++                    .background
++                    .blend(styles.label_color.opacity(PLATE_HOVER_OPACITY));
++                styles
++            }
+             ButtonStyle::Filled => {
+                 let mut filled_background = element_bg_from_elevation(elevation, cx);
+                 filled_background.fade_out(0.5);
+@@ -314,6 +346,13 @@ impl ButtonStyle {
+ 
+     pub(crate) fn active(self, cx: &mut App) -> ButtonLikeStyles {
+         match self {
++            ButtonStyle::Primary => {
++                let mut styles = primary_style(cx);
++                styles.background = styles
++                    .background
++                    .blend(styles.label_color.opacity(PLATE_ACTIVE_OPACITY));
++                styles
++            }
+             ButtonStyle::Filled => ButtonLikeStyles {
+                 background: cx.theme().colors().element_active,
+                 border_color: transparent_black(),
+@@ -359,6 +398,7 @@ impl ButtonStyle {
+     #[allow(unused)]
+     pub(crate) fn focused(self, window: &mut Window, cx: &mut App) -> ButtonLikeStyles {
+         match self {
++            ButtonStyle::Primary => primary_style(cx),
+             ButtonStyle::Filled => ButtonLikeStyles {
+                 background: cx.theme().colors().element_background,
+                 border_color: cx.theme().colors().border_focused,
+@@ -407,7 +447,7 @@ impl ButtonStyle {
+         cx: &mut App,
+     ) -> ButtonLikeStyles {
+         match self {
+-            ButtonStyle::Filled => ButtonLikeStyles {
++            ButtonStyle::Primary | ButtonStyle::Filled => ButtonLikeStyles {
+                 background: cx.theme().colors().element_disabled,
+                 border_color: cx.theme().colors().border_disabled,
+                 label_color: Color::Disabled.color(cx),
+@@ -751,10 +791,54 @@ impl RenderOnce for ButtonLike {
+ 
+         let is_outlined = matches!(
+             self.style,
+-            ButtonStyle::Outlined | ButtonStyle::OutlinedGhost | ButtonStyle::OutlinedCustom(_)
++            ButtonStyle::Primary
++                | ButtonStyle::Outlined
++                | ButtonStyle::OutlinedGhost
++                | ButtonStyle::OutlinedCustom(_)
+         );
+ 
+-        self.base
++        let plate = plate_foreground();
++        // Filled with the accent plate: its label and icon take the plate's foreground.
++        let accent_plate = plate.is_none()
++            && !self.disabled
++            && matches!(
++                style,
++                ButtonStyle::Primary | ButtonStyle::Tinted(TintColor::Accent)
++            );
++        let mut enabled_style = style.enabled(self.layer, cx);
++        let mut hovered_style = style.hovered(self.layer, cx);
++        let mut active_style = style.active(cx);
++        if let Some(foreground) = plate {
++            // The theme's element colors are picked for calm surfaces; on a loud plate they can
++            // hide the label, so states tint with the plate's own foreground instead.
++            enabled_style.background = match style {
++                ButtonStyle::Subtle
++                | ButtonStyle::Transparent
++                | ButtonStyle::OutlinedGhost
++                | ButtonStyle::OutlinedCustom(_) => transparent_black(),
++                _ => foreground.opacity(PLATE_REST_OPACITY),
++            };
++            if self.selected {
++                enabled_style.background = foreground.opacity(PLATE_HOVER_OPACITY);
++            }
++            enabled_style.border_color = foreground;
++            hovered_style.background = if style == ButtonStyle::Transparent {
++                transparent_black()
++            } else {
++                foreground.opacity(PLATE_HOVER_OPACITY)
++            };
++            active_style.background = foreground.opacity(PLATE_ACTIVE_OPACITY);
++        }
++        let focus_ring_color = match plate {
++            Some(foreground) => foreground,
++            None => cx.theme().colors().border_focused,
++        };
++        let raised = style == ButtonStyle::Primary && !self.disabled;
++        let ink = cx.theme().colors().border;
++        let children = self.children;
++
++        let button = self
++            .base
+             .h_flex()
+             .id(self.id.clone())
+             .role(self.aria_role.unwrap_or(Role::Button))
+@@ -787,13 +871,16 @@ impl RenderOnce for ButtonLike {
+             .when_some(self.width, |this, width| {
+                 this.w(width).justify_center().text_center()
+             })
+-            .when(is_outlined, |this| this.border_1())
++            .when(is_outlined, |this| this.border_2())
+             .when_some(self.rounding, |this, rounding| {
+-                this.when(rounding.top_left, |this| this.rounded_tl_sm())
+-                    .when(rounding.top_right, |this| this.rounded_tr_sm())
+-                    .when(rounding.bottom_right, |this| this.rounded_br_sm())
+-                    .when(rounding.bottom_left, |this| this.rounded_bl_sm())
++                this.when(rounding.top_left, |this| this.rounded_tl(RADIUS_CONTROL))
++                    .when(rounding.top_right, |this| this.rounded_tr(RADIUS_CONTROL))
++                    .when(rounding.bottom_right, |this| {
++                        this.rounded_br(RADIUS_CONTROL)
++                    })
++                    .when(rounding.bottom_left, |this| this.rounded_bl(RADIUS_CONTROL))
+             })
++            .when(raised, |this| this.shadow(hard_shadow(ink, px(3.))))
+             .gap(DynamicSpacing::Base04.rems(cx))
+             .map(|this| match self.size {
+                 ButtonSize::Large | ButtonSize::Medium => this.px(DynamicSpacing::Base08.rems(cx)),
+@@ -802,8 +889,8 @@ impl RenderOnce for ButtonLike {
+                 }
+                 ButtonSize::None => this.px_px(),
+             })
+-            .border_color(style.enabled(self.layer, cx).border_color)
+-            .bg(style.enabled(self.layer, cx).background)
++            .border_color(enabled_style.border_color)
++            .bg(enabled_style.background)
+             .when(self.disabled, |this| {
+                 if self.cursor_style == CursorStyle::PointingHand {
+                     this.cursor_not_allowed()
+@@ -812,22 +899,29 @@ impl RenderOnce for ButtonLike {
+                 }
+             })
+             .when(!self.disabled, |this| {
+-                let hovered_style = style.hovered(self.layer, cx);
+-                let focus_color =
+-                    |refinement: StyleRefinement| refinement.bg(hovered_style.background);
++                let hover_background = hovered_style.background;
++                let focus_color = |refinement: StyleRefinement| refinement.bg(hover_background);
+ 
+                 this.cursor(self.cursor_style)
+                     .hover(focus_color)
+                     .map(|this| {
+-                        if is_outlined {
+-                            this.focus_visible(|s| {
+-                                s.border_color(cx.theme().colors().border_focused)
+-                            })
++                        if raised {
++                            // The accent fill hides a focus-colored border, so focus is a ring outside.
++                            this.focus_visible(|s| s.shadow(focus_ring(focus_ring_color)))
++                        } else if is_outlined {
++                            this.focus_visible(|s| s.border_color(focus_ring_color))
+                         } else {
+                             this.focus_visible(focus_color)
+                         }
+                     })
+-                    .active(|active| active.bg(style.active(cx).background))
++                    .active(|active| {
++                        let active = active.bg(active_style.background);
++                        if raised {
++                            active.shadow(Vec::new())
++                        } else {
++                            active
++                        }
++                    })
+             })
+             .when_some(
+                 self.on_right_click.filter(|_| !self.disabled),
+@@ -882,7 +976,13 @@ impl RenderOnce for ButtonLike {
+                 }
+                 this
+             })
+-            .children(self.children)
++            .children(children);
++
++        if accent_plate {
++            on_plate(enabled_style.label_color, button).into_any_element()
++        } else {
++            button.into_any_element()
++        }
+     }
+ }
+ 
+diff --git a/crates/ui/src/components/keybinding.rs b/crates/ui/src/components/keybinding.rs
+index bc8c680..fae7b35 100644
+--- a/crates/ui/src/components/keybinding.rs
++++ b/crates/ui/src/components/keybinding.rs
+@@ -220,7 +220,7 @@ impl RenderOnce for KeyBinding {
+                         .flex_none()
+                         .py_0p5()
+                         .rounded_xs()
+-                        .text_color(cx.theme().colors().text_muted)
++                        .text_color(Color::Muted.color(cx))
+                         .children(render_keybinding_keystroke(
+                             keystroke,
+                             color,
+diff --git a/crates/ui/src/components/label/highlighted_label.rs b/crates/ui/src/components/label/highlighted_label.rs
+index 5d15d48..bd7a9fd 100644
+--- a/crates/ui/src/components/label/highlighted_label.rs
++++ b/crates/ui/src/components/label/highlighted_label.rs
+@@ -218,16 +218,25 @@ pub fn highlight_ranges(
+ 
+ impl RenderOnce for HighlightedLabel {
+     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+-        let highlight_color = cx.theme().colors().text_accent;
+-
+-        let highlights = highlight_ranges(
+-            &self.label,
+-            &self.highlight_indices,
+-            HighlightStyle {
+-                color: Some(highlight_color),
++        // On a plate the accent color would vanish into the fill, so matches are marked by an
++        // underline in the plate's foreground instead.
++        let highlight_style = match crate::plate_foreground() {
++            Some(foreground) => HighlightStyle {
++                color: Some(foreground),
++                underline: Some(gpui::UnderlineStyle {
++                    thickness: px(1.),
++                    color: Some(foreground),
++                    wavy: false,
++                }),
++                ..Default::default()
++            },
++            None => HighlightStyle {
++                color: Some(cx.theme().colors().text_accent),
+                 ..Default::default()
+             },
+-        );
++        };
++
++        let highlights = highlight_ranges(&self.label, &self.highlight_indices, highlight_style);
+ 
+         let mut text_style = window.text_style();
+         text_style.color = self.base.color.color(cx);
+diff --git a/crates/ui/src/components/list/list_header.rs b/crates/ui/src/components/list/list_header.rs
+index 69f4ac5..7ecbeb2 100644
+--- a/crates/ui/src/components/list/list_header.rs
++++ b/crates/ui/src/components/list/list_header.rs
+@@ -1,6 +1,6 @@
+ use std::sync::Arc;
+ 
+-use crate::{Disclosure, DockSide, IconButtonShape, prelude::*};
++use crate::{Disclosure, DockSide, IconButtonShape, maybe_on_plate, prelude::*};
+ use component::{Component, ComponentScope, example_group_with_title, single_example};
+ use gpui::{AnyElement, ClickEvent};
+ use theme::UiDensity;
+@@ -111,7 +111,10 @@ impl RenderOnce for ListHeader {
+     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+         let ui_density = theme::theme_settings(cx).ui_density(cx);
+ 
+-        h_flex()
++        let plate_foreground = self
++            .selected
++            .then_some(cx.theme().colors().element_selected_foreground);
++        let header = h_flex()
+             .id(self.label.clone())
+             .w_full()
+             .relative()
+@@ -136,7 +139,9 @@ impl RenderOnce for ListHeader {
+                                 DockSide::Right => this.border_r_2(),
+                             })
+                             .when(focused, |this| {
+-                                this.border_color(cx.theme().colors().border_focused)
++                                this.border_color(
++                                    plate_foreground.unwrap_or(cx.theme().colors().border_focused),
++                                )
+                             })
+                     })
+                     .flex()
+@@ -180,7 +185,8 @@ impl RenderOnce for ListHeader {
+                                 .child(end_hover_slot),
+                         )
+                     }),
+-            )
++            );
++        maybe_on_plate(plate_foreground, header)
+     }
+ }
+ 
+diff --git a/crates/ui/src/components/list/list_item.rs b/crates/ui/src/components/list/list_item.rs
+index 860c78d..b6cb5b9 100644
+--- a/crates/ui/src/components/list/list_item.rs
++++ b/crates/ui/src/components/list/list_item.rs
+@@ -4,7 +4,7 @@ use component::{Component, ComponentScope, example_group_with_title, single_exam
+ use gpui::{AnyElement, AnyView, ClickEvent, MouseButton, MouseDownEvent, Pixels, Role, px};
+ use smallvec::SmallVec;
+ 
+-use crate::{Disclosure, prelude::*};
++use crate::{Disclosure, on_plate, prelude::*};
+ 
+ #[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Clone, Copy, Default)]
+ pub enum ListItemSpacing {
+@@ -297,7 +297,28 @@ impl ParentElement for ListItem {
+ 
+ impl RenderOnce for ListItem {
+     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+-        h_flex()
++        let colors = cx.theme().colors();
++        let on_selected_plate = self.selected && self.selectable && !self.disabled;
++        // A selected row is a plate: hovering or pressing it keeps the plate, so its foreground stays
++        // readable, and the focus border takes the plate's foreground instead of the theme focus color.
++        let hover_background = if on_selected_plate {
++            colors.ghost_element_selected
++        } else {
++            colors.ghost_element_hover
++        };
++        let active_background = if on_selected_plate {
++            colors.ghost_element_selected
++        } else {
++            colors.ghost_element_active
++        };
++        let focus_border = if on_selected_plate {
++            colors.element_selected_foreground
++        } else {
++            colors.border_focused
++        };
++        let plate_foreground = colors.element_selected_foreground;
++
++        let item = h_flex()
+             .id(self.id)
+             .when_some(self.group_name, |this, group| this.group(group))
+             .w_full()
+@@ -316,12 +337,12 @@ impl RenderOnce for ListItem {
+                             DockSide::Right => this.border_r_2(),
+                         })
+                         .when(focused && !self.disabled, |this| {
+-                            this.border_color(cx.theme().colors().border_focused)
++                            this.border_color(focus_border)
+                         })
+                 })
+                 .when(self.selectable && !self.disabled, |this| {
+-                    this.hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
+-                        .active(|style| style.bg(cx.theme().colors().ghost_element_active))
++                    this.hover(|style| style.bg(hover_background))
++                        .active(|style| style.bg(active_background))
+                         .when(self.outlined, |this| this.rounded_sm())
+                         .when(self.selected, |this| {
+                             this.bg(cx.theme().colors().ghost_element_selected)
+@@ -370,15 +391,14 @@ impl RenderOnce for ListItem {
+                     .when(self.inset, |this| {
+                         this.when_some(self.focused, |this, focused| {
+                             if focused && !self.disabled {
+-                                this.border_1()
+-                                    .border_color(cx.theme().colors().border_focused)
++                                this.border_1().border_color(focus_border)
+                             } else {
+                                 this.border_1()
+                             }
+                         })
+                         .when(self.selectable && !self.disabled, |this| {
+-                            this.hover(|style| style.bg(cx.theme().colors().ghost_element_hover))
+-                                .active(|style| style.bg(cx.theme().colors().ghost_element_active))
++                            this.hover(|style| style.bg(hover_background))
++                                .active(|style| style.bg(active_background))
+                                 .when(self.selected, |this| {
+                                     this.bg(cx.theme().colors().ghost_element_selected)
+                                 })
+@@ -469,7 +489,13 @@ impl RenderOnce for ListItem {
+                         ),
+                         _ => this,
+                     }),
+-            )
++            );
++
++        if on_selected_plate {
++            on_plate(plate_foreground, item).into_any_element()
++        } else {
++            item.into_any_element()
++        }
+     }
+ }
+ 
+diff --git a/crates/ui/src/components/list/list_sub_header.rs b/crates/ui/src/components/list/list_sub_header.rs
+index 6c0f8df..4871a19 100644
+--- a/crates/ui/src/components/list/list_sub_header.rs
++++ b/crates/ui/src/components/list/list_sub_header.rs
+@@ -1,4 +1,4 @@
+-use crate::prelude::*;
++use crate::{maybe_on_plate, prelude::*};
+ use component::{Component, ComponentScope, example_group_with_title, single_example};
+ 
+ #[derive(IntoElement, RegisterComponent)]
+@@ -46,43 +46,46 @@ impl Toggleable for ListSubHeader {
+ 
+ impl RenderOnce for ListSubHeader {
+     fn render(self, _window: &mut Window, cx: &mut App) -> impl IntoElement {
+-        h_flex()
+-            .flex_1()
+-            .w_full()
+-            .relative()
+-            .pb(DynamicSpacing::Base04.rems(cx))
+-            .px(DynamicSpacing::Base02.rems(cx))
+-            .child(
+-                div()
+-                    .h_5()
+-                    .when(self.inset, |this| this.px_2())
+-                    .when(self.selected, |this| {
+-                        this.bg(cx.theme().colors().ghost_element_selected)
+-                    })
+-                    .flex()
+-                    .flex_1()
+-                    .w_full()
+-                    .gap_1()
+-                    .items_center()
+-                    .justify_between()
+-                    .child(
+-                        div()
+-                            .flex()
+-                            .gap_1()
+-                            .items_center()
+-                            .children(
+-                                self.start_slot.map(|i| {
++        let plate_foreground = self
++            .selected
++            .then_some(cx.theme().colors().element_selected_foreground);
++        let header =
++            h_flex()
++                .flex_1()
++                .w_full()
++                .relative()
++                .pb(DynamicSpacing::Base04.rems(cx))
++                .px(DynamicSpacing::Base02.rems(cx))
++                .child(
++                    div()
++                        .h_5()
++                        .when(self.inset, |this| this.px_2())
++                        .when(self.selected, |this| {
++                            this.bg(cx.theme().colors().ghost_element_selected)
++                        })
++                        .flex()
++                        .flex_1()
++                        .w_full()
++                        .gap_1()
++                        .items_center()
++                        .justify_between()
++                        .child(
++                            div()
++                                .flex()
++                                .gap_1()
++                                .items_center()
++                                .children(self.start_slot.map(|i| {
+                                     Icon::new(i).color(Color::Muted).size(IconSize::Small)
+-                                }),
+-                            )
+-                            .child(
+-                                Label::new(self.label.clone())
+-                                    .color(Color::Muted)
+-                                    .size(LabelSize::Small),
+-                            ),
+-                    )
+-                    .children(self.end_slot),
+-            )
++                                }))
++                                .child(
++                                    Label::new(self.label.clone())
++                                        .color(Color::Muted)
++                                        .size(LabelSize::Small),
++                                ),
++                        )
++                        .children(self.end_slot),
++                );
++        maybe_on_plate(plate_foreground, header)
+     }
+ }
+ 
+diff --git a/crates/ui/src/components/notification/alert_modal.rs b/crates/ui/src/components/notification/alert_modal.rs
+index 0a82a30..db6fc8d 100644
+--- a/crates/ui/src/components/notification/alert_modal.rs
++++ b/crates/ui/src/components/notification/alert_modal.rs
+@@ -151,7 +151,10 @@ impl RenderOnce for AlertModal {
+                     .justify_end()
+                     .gap_1()
+                     .child(Button::new(dismiss_label.clone(), dismiss_label).color(Color::Muted))
+-                    .child(Button::new(primary_action.clone(), primary_action)),
++                    .child(
++                        Button::new(primary_action.clone(), primary_action)
++                            .style(ButtonStyle::Primary),
++                    ),
+             );
+         }
+ 
+@@ -238,7 +241,7 @@ Review .zed/settings.json for any extensions or commands configured by this proj
+                                         h_flex()
+                                             .gap_1()
+                                             .child(Button::new("restricted", "Stay in Restricted Mode").color(Color::Muted))
+-                                            .child(Button::new("trust", "Trust and Continue").style(ButtonStyle::Filled))
++                                            .child(Button::new("trust", "Trust and Continue").style(ButtonStyle::Primary))
+                                     )
+                             )
+                             .width(rems(40.))
+diff --git a/crates/ui/src/components/popover_menu.rs b/crates/ui/src/components/popover_menu.rs
+index 06e206f..8963133 100644
+--- a/crates/ui/src/components/popover_menu.rs
++++ b/crates/ui/src/components/popover_menu.rs
+@@ -7,7 +7,7 @@ use gpui::{
+     Style, Window, anchored, deferred, div, point, prelude::FluentBuilder, px, size,
+ };
+ 
+-use crate::prelude::*;
++use crate::{off_plate, prelude::*};
+ 
+ pub trait PopoverTrigger: IntoElement + Clickable + Toggleable + 'static {}
+ 
+@@ -381,9 +381,10 @@ impl<M: ManagedView> Element for PopoverMenu<M> {
+                         anchored =
+                             anchored.position(child_bounds.corner(self.resolved_attach()) + offset);
+                     }
+-                    let mut element = deferred(anchored.child(div().occlude().child(menu.clone())))
+-                        .with_priority(1)
+-                        .into_any();
++                    let mut element =
++                        deferred(anchored.child(off_plate(div().occlude().child(menu.clone()))))
++                            .with_priority(1)
++                            .into_any();
+ 
+                     menu_layout_id = Some(element.request_layout(window, cx));
+                     element
+diff --git a/crates/ui/src/components/right_click_menu.rs b/crates/ui/src/components/right_click_menu.rs
+index 9cc7923..ccfc4d3 100644
+--- a/crates/ui/src/components/right_click_menu.rs
++++ b/crates/ui/src/components/right_click_menu.rs
+@@ -7,6 +7,8 @@ use gpui::{
+     anchored, deferred, div, px,
+ };
+ 
++use crate::off_plate;
++
+ pub struct RightClickMenu<M: ManagedView> {
+     id: ElementId,
+     child_builder: Option<Box<dyn FnOnce(bool, &mut Window, &mut App) -> AnyElement + 'static>>,
+@@ -149,9 +151,10 @@ impl<M: ManagedView> Element for RightClickMenu<M> {
+                     }
+                     anchored = anchored.position(*element_state.position.borrow());
+ 
+-                    let mut element = deferred(anchored.child(div().occlude().child(menu.clone())))
+-                        .with_priority(1)
+-                        .into_any();
++                    let mut element =
++                        deferred(anchored.child(off_plate(div().occlude().child(menu.clone()))))
++                            .with_priority(1)
++                            .into_any();
+ 
+                     menu_layout_id = Some(element.request_layout(window, cx));
+                     element
+diff --git a/crates/ui/src/components/tab.rs b/crates/ui/src/components/tab.rs
+index 6a25ad4..1894947 100644
+--- a/crates/ui/src/components/tab.rs
++++ b/crates/ui/src/components/tab.rs
+@@ -3,10 +3,11 @@ use std::cmp::Ordering;
+ use gpui::{AnyElement, IntoElement, Stateful};
+ use smallvec::SmallVec;
+ 
+-use crate::prelude::*;
++use crate::{RADIUS_CONTROL, maybe_on_plate, prelude::*};
+ 
+ const START_TAB_SLOT_SIZE: Pixels = px(12.);
+-const END_TAB_SLOT_SIZE: Pixels = px(14.);
++const END_TAB_SLOT_SIZE: Pixels = px(16.);
++const TAB_BORDER: Pixels = px(2.);
+ 
+ /// The position of a [`Tab`] within a list of tabs.
+ #[derive(Debug, PartialEq, Eq, Clone, Copy)]
+@@ -77,7 +78,7 @@ impl Tab {
+     }
+ 
+     pub fn content_height(cx: &App) -> Pixels {
+-        DynamicSpacing::Base32.px(cx) - px(1.)
++        DynamicSpacing::Base32.px(cx) - TAB_BORDER * 2.
+     }
+ 
+     pub fn container_height(cx: &App) -> Pixels {
+@@ -117,7 +118,7 @@ impl RenderOnce for Tab {
+                 cx.theme().colors().ghost_element_active,
+             ),
+             true => (
+-                cx.theme().colors().text,
++                cx.theme().colors().tab_active_foreground,
+                 cx.theme().colors().tab_active_background,
+                 cx.theme().colors().element_hover,
+                 cx.theme().colors().element_active,
+@@ -145,27 +146,45 @@ impl RenderOnce for Tab {
+             .h(Tab::container_height(cx))
+             .bg(tab_bg)
+             .border_color(cx.theme().colors().border)
++            // 2 px contours; a side without a border keeps the same width as padding so labels do
++            // not shift when the active tab moves.
+             .map(|this| match self.position {
+                 TabPosition::First => {
+                     if self.selected {
+-                        this.pl_px().border_r_1().pb_px()
++                        this.pl(TAB_BORDER).border_r_2().pb(TAB_BORDER)
+                     } else {
+-                        this.pl_px().pr_px().border_b_1()
++                        this.pl(TAB_BORDER).pr(TAB_BORDER).border_b_2()
+                     }
+                 }
+                 TabPosition::Last => {
+                     if self.selected {
+-                        this.border_l_1().border_r_1().pb_px()
++                        this.border_l_2().border_r_2().pb(TAB_BORDER)
+                     } else {
+-                        this.pl_px().border_b_1().border_r_1()
++                        this.pl(TAB_BORDER).border_b_2().border_r_2()
+                     }
+                 }
+-                TabPosition::Middle(Ordering::Equal) => this.border_l_1().border_r_1().pb_px(),
+-                TabPosition::Middle(Ordering::Less) => this.border_l_1().pr_px().border_b_1(),
+-                TabPosition::Middle(Ordering::Greater) => this.border_r_1().pl_px().border_b_1(),
++                TabPosition::Middle(Ordering::Equal) => {
++                    this.border_l_2().border_r_2().pb(TAB_BORDER)
++                }
++                TabPosition::Middle(Ordering::Less) => {
++                    this.border_l_2().pr(TAB_BORDER).border_b_2()
++                }
++                TabPosition::Middle(Ordering::Greater) => {
++                    this.border_r_2().pl(TAB_BORDER).border_b_2()
++                }
++            })
++            // The active tab is a card: contour on top too, rounded top corners. Inactive tabs pad the
++            // top by the same width, so every label sits on the same baseline.
++            .map(|this| {
++                if self.selected {
++                    this.border_t_2().rounded_t(RADIUS_CONTROL)
++                } else {
++                    this.pt(TAB_BORDER)
++                }
+             })
+             .cursor_pointer()
+-            .child(
++            .child(maybe_on_plate(
++                self.selected.then_some(text_color),
+                 h_flex()
+                     .group("")
+                     .relative()
+@@ -176,7 +195,7 @@ impl RenderOnce for Tab {
+                     .child(start_slot)
+                     .children(self.children)
+                     .child(end_slot),
+-            )
++            ))
+     }
+ }
+ 
+diff --git a/crates/ui/src/components/tab_bar.rs b/crates/ui/src/components/tab_bar.rs
+index 524f880..f2a579a 100644
+--- a/crates/ui/src/components/tab_bar.rs
++++ b/crates/ui/src/components/tab_bar.rs
+@@ -105,8 +105,8 @@ impl RenderOnce for TabBar {
+                         .flex_none()
+                         .gap(DynamicSpacing::Base04.rems(cx))
+                         .px(DynamicSpacing::Base06.rems(cx))
+-                        .border_b_1()
+-                        .border_r_1()
++                        .border_b_2()
++                        .border_r_2()
+                         .border_color(cx.theme().colors().border)
+                         .children(self.start_children),
+                 )
+@@ -123,7 +123,7 @@ impl RenderOnce for TabBar {
+                             .top_0()
+                             .left_0()
+                             .size_full()
+-                            .border_b_1()
++                            .border_b_2()
+                             .border_color(cx.theme().colors().border),
+                     )
+                     .child(
+@@ -144,8 +144,8 @@ impl RenderOnce for TabBar {
+                         .gap(DynamicSpacing::Base04.rems(cx))
+                         .px(DynamicSpacing::Base06.rems(cx))
+                         .border_color(cx.theme().colors().border)
+-                        .border_b_1()
+-                        .border_l_1()
++                        .border_b_2()
++                        .border_l_2()
+                         .children(self.end_children),
+                 )
+             })
+diff --git a/crates/ui/src/components/toggle.rs b/crates/ui/src/components/toggle.rs
+index 236eda9..e5c0e7e 100644
+--- a/crates/ui/src/components/toggle.rs
++++ b/crates/ui/src/components/toggle.rs
+@@ -304,10 +304,11 @@ impl SwitchColor {
+         }
+ 
+         match self {
++            // "On" is the brand plate with an ink contour; the info status color stays reserved
++            // for states.
+             SwitchColor::Accent => {
+-                let status = cx.theme().status();
+                 let colors = cx.theme().colors();
+-                (status.info.opacity(0.4), colors.text_accent.opacity(0.2))
++                (colors.icon_accent, colors.border)
+             }
+             SwitchColor::Custom(color) => (*color, color.opacity(0.6)),
+         }
+@@ -454,9 +455,14 @@ impl RenderOnce for Switch {
+         let is_on = self.toggle_state == ToggleState::Selected;
+         let adjust_ratio = if is_light(cx) { 1.5 } else { 1.0 };
+ 
+-        let base_color = cx.theme().colors().text;
+-        let thumb_color = base_color;
+         let (bg_color, border_color) = self.color.get_colors(is_on, cx);
++        // An "on" accent switch is a plate: its thumb takes the plate's foreground.
++        let base_color = if is_on && self.color == SwitchColor::Accent {
++            cx.theme().colors().element_selected_foreground
++        } else {
++            cx.theme().colors().text
++        };
++        let thumb_color = base_color;
+ 
+         let bg_hover_color = if is_on {
+             bg_color.blend(base_color.opacity(0.16 * adjust_ratio))
+diff --git a/crates/ui/src/styles.rs b/crates/ui/src/styles.rs
+index bc2399f..88bff9a 100644
+--- a/crates/ui/src/styles.rs
++++ b/crates/ui/src/styles.rs
+@@ -2,6 +2,7 @@ pub mod animation;
+ mod appearance;
+ mod color;
+ mod elevation;
++mod plate;
+ mod platform;
+ mod severity;
+ mod spacing;
+@@ -11,6 +12,7 @@ mod units;
+ pub use appearance::*;
+ pub use color::*;
+ pub use elevation::*;
++pub use plate::*;
+ pub use platform::*;
+ pub use severity::*;
+ pub use spacing::*;
+diff --git a/crates/ui/src/styles/color.rs b/crates/ui/src/styles/color.rs
+index b28e40b..0d6ef61 100644
+--- a/crates/ui/src/styles/color.rs
++++ b/crates/ui/src/styles/color.rs
+@@ -3,6 +3,13 @@ use documented::{DocumentedFields, DocumentedVariants};
+ use gpui::{App, Hsla, IntoElement, ParentElement, Styled};
+ use theme::ActiveTheme;
+ 
++use crate::plate_foreground;
++
++/// Muted text on a plate keeps at least 4.5:1 on the plates of the product themes.
++pub const PLATE_MUTED_OPACITY: f32 = 0.8;
++/// Disabled and placeholder text on a plate, exempt from the text contrast minimum.
++pub const PLATE_DISABLED_OPACITY: f32 = 0.6;
++
+ /// Sets a color that has a consistent meaning across all themes.
+ #[derive(
+     Debug,
+@@ -88,6 +95,11 @@ pub enum Color {
+ impl Color {
+     /// Returns the Color's HSLA value.
+     pub fn color(&self, cx: &App) -> Hsla {
++        // On a plate every semantic color collapses to the plate's foreground: a loud plate
++        // only stays readable if nothing on it keeps a color picked for the calm surfaces.
++        if let Some(foreground) = plate_foreground() {
++            return self.on_plate(foreground);
++        }
+         match self {
+             Color::Default => cx.theme().colors().text,
+             Color::Muted => cx.theme().colors().text_muted,
+@@ -118,6 +130,23 @@ impl Color {
+     }
+ }
+ 
++impl Color {
++    /// The color on a plate whose foreground is `foreground`: only an explicit custom color keeps
++    /// its own value; muted and disabled kinds keep their rank through opacity.
++    fn on_plate(&self, foreground: Hsla) -> Hsla {
++        match self {
++            Color::Custom(color) => *color,
++            Color::Muted => foreground.opacity(PLATE_MUTED_OPACITY),
++            Color::Disabled
++            | Color::Placeholder
++            | Color::Hidden
++            | Color::Ignored
++            | Color::VersionControlIgnored => foreground.opacity(PLATE_DISABLED_OPACITY),
++            _ => foreground,
++        }
++    }
++}
++
+ impl From<Hsla> for Color {
+     fn from(color: Hsla) -> Self {
+         Color::Custom(color)
+@@ -240,3 +269,29 @@ impl Component for Color {
+             .into_any_element()
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn semantic_colors_take_the_plate_foreground() {
++        let ink = gpui::hsla(0.1, 0.3, 0.07, 1.);
++        for color in [
++            Color::Default,
++            Color::Accent,
++            Color::Selected,
++            Color::Error,
++            Color::Modified,
++        ] {
++            assert_eq!(color.on_plate(ink), ink, "{color:?}");
++        }
++        assert_eq!(Color::Muted.on_plate(ink), ink.opacity(PLATE_MUTED_OPACITY));
++        assert_eq!(
++            Color::Disabled.on_plate(ink),
++            ink.opacity(PLATE_DISABLED_OPACITY)
++        );
++        let custom = gpui::red();
++        assert_eq!(Color::Custom(custom).on_plate(ink), custom);
++    }
++}
+diff --git a/crates/ui/src/styles/elevation.rs b/crates/ui/src/styles/elevation.rs
+index 3f2e3b7..ea6aa72 100644
+--- a/crates/ui/src/styles/elevation.rs
++++ b/crates/ui/src/styles/elevation.rs
+@@ -1,7 +1,23 @@
+ use std::fmt::{self, Display, Formatter};
+ 
+-use gpui::{App, BoxShadow, Hsla, hsla, px};
+-use theme::{ActiveTheme, Appearance};
++use gpui::{App, BoxShadow, Hsla, Pixels, px};
++use theme::ActiveTheme;
++
++/// Corner radius of controls: buttons, inputs, tabs. In absolute pixels, so it does not
++/// shrink with a dense UI font the way rem-based radii do.
++pub const RADIUS_CONTROL: Pixels = px(6.);
++/// Corner radius of floating surfaces: menus, popovers, tooltips, modals, notifications.
++pub const RADIUS_CARD: Pixels = px(8.);
++
++/// A hard shadow: no blur, offset right and down, in the theme's ink.
++pub fn hard_shadow(color: Hsla, offset: Pixels) -> Vec<BoxShadow> {
++    vec![BoxShadow::new(offset, offset, color)]
++}
++
++/// A 2 px keyboard focus ring drawn outside an element whose fill would hide a colored border.
++pub fn focus_ring(color: Hsla) -> Vec<BoxShadow> {
++    vec![BoxShadow::new(px(0.), px(0.), color).spread_radius(px(2.))]
++}
+ 
+ /// Today, elevation is primarily used to add shadows to elements, and set the correct background for elements like buttons.
+ ///
+@@ -40,43 +56,16 @@ impl Display for ElevationIndex {
+ impl ElevationIndex {
+     /// Returns an appropriate shadow for the given elevation index.
+     pub fn shadow(self, cx: &App) -> Vec<BoxShadow> {
+-        let is_light = cx.theme().appearance() == Appearance::Light;
+-
++        // Neo-brutalist depth: one hard offset in the theme's ink (`border`), never a blur.
++        let ink = cx.theme().colors().border;
+         match self {
+-            ElevationIndex::Surface => vec![],
+-            ElevationIndex::EditorSurface => vec![],
+-
+-            ElevationIndex::ElevatedSurface => vec![
+-                BoxShadow::new(px(0.), px(2.), hsla(0., 0., 0., 0.12)).blur_radius(px(3.)),
+-                BoxShadow::new(
+-                    px(0.),
+-                    px(1.),
+-                    hsla(0., 0., 0., if is_light { 0.03 } else { 0.06 }),
+-                ),
+-            ],
+-
+-            ElevationIndex::ModalSurface => vec![
+-                BoxShadow::new(
+-                    px(0.),
+-                    px(2.),
+-                    hsla(0., 0., 0., if is_light { 0.06 } else { 0.12 }),
+-                )
+-                .blur_radius(px(3.)),
+-                BoxShadow::new(
+-                    px(0.),
+-                    px(3.),
+-                    hsla(0., 0., 0., if is_light { 0.06 } else { 0.08 }),
+-                )
+-                .blur_radius(px(6.)),
+-                BoxShadow::new(px(0.), px(6.), hsla(0., 0., 0., 0.04)).blur_radius(px(12.)),
+-                BoxShadow::new(
+-                    px(0.),
+-                    px(1.),
+-                    hsla(0., 0., 0., if is_light { 0.04 } else { 0.12 }),
+-                ),
+-            ],
+-
+-            _ => vec![],
++            ElevationIndex::ElevatedSurface => hard_shadow(ink, px(3.)),
++            ElevationIndex::ModalSurface => hard_shadow(ink, px(4.)),
++            ElevationIndex::Background
++            | ElevationIndex::Surface
++            | ElevationIndex::EditorSurface => {
++                vec![]
++            }
+         }
+     }
+ 
+diff --git a/crates/ui/src/styles/plate.rs b/crates/ui/src/styles/plate.rs
+new file mode 100644
+index 0000000..7ec6a11
+--- /dev/null
++++ b/crates/ui/src/styles/plate.rs
+@@ -0,0 +1,150 @@
++use std::cell::RefCell;
++
++use gpui::{
++    AnyElement, App, Bounds, Element, ElementId, GlobalElementId, Hsla, InspectorElementId,
++    IntoElement, LayoutId, Pixels, TextStyleRefinement, Window,
++};
++
++thread_local! {
++    // `None` entries mark a floating surface opened from inside a plate: it is drawn on its own
++    // background, so it must not inherit the plate's foreground.
++    static PLATE_STACK: RefCell<Vec<Option<Hsla>>> = const { RefCell::new(Vec::new()) };
++}
++
++/// The foreground of the plate the element being rendered sits on, if any.
++///
++/// A plate is a surface a theme may fill with a loud color (the title bar, the active tab,
++/// the status bar, a selected row). Everything drawn on it takes the plate's foreground
++/// instead of the global text colors, so the theme can keep both readable.
++pub fn plate_foreground() -> Option<Hsla> {
++    PLATE_STACK.with(|stack| stack.borrow().last().copied().flatten())
++}
++
++/// Renders `child` on a plate whose text and icons use `foreground`.
++pub fn on_plate(foreground: Hsla, child: impl IntoElement) -> OnPlate {
++    OnPlate {
++        foreground: Some(foreground),
++        child: child.into_any_element(),
++    }
++}
++
++/// Renders `child` off any plate, as a floating surface with its own background.
++pub fn off_plate(child: impl IntoElement) -> OnPlate {
++    OnPlate {
++        foreground: None,
++        child: child.into_any_element(),
++    }
++}
++
++/// Renders `child` on a plate when `foreground` is set, and as is otherwise.
++pub fn maybe_on_plate(foreground: Option<Hsla>, child: impl IntoElement) -> AnyElement {
++    match foreground {
++        Some(foreground) => on_plate(foreground, child).into_any_element(),
++        None => child.into_any_element(),
++    }
++}
++
++/// An element that sets the plate foreground for its children. See [`on_plate`].
++pub struct OnPlate {
++    foreground: Option<Hsla>,
++    child: AnyElement,
++}
++
++fn with_plate<R>(
++    foreground: Option<Hsla>,
++    window: &mut Window,
++    f: impl FnOnce(&mut Window) -> R,
++) -> R {
++    PLATE_STACK.with(|stack| stack.borrow_mut().push(foreground));
++    let text_style = foreground.map(|color| TextStyleRefinement {
++        color: Some(color),
++        ..Default::default()
++    });
++    let result = window.with_text_style(text_style, f);
++    PLATE_STACK.with(|stack| stack.borrow_mut().pop());
++    result
++}
++
++impl Element for OnPlate {
++    type RequestLayoutState = ();
++    type PrepaintState = ();
++
++    fn id(&self) -> Option<ElementId> {
++        None
++    }
++
++    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
++        None
++    }
++
++    fn request_layout(
++        &mut self,
++        _id: Option<&GlobalElementId>,
++        _inspector_id: Option<&InspectorElementId>,
++        window: &mut Window,
++        cx: &mut App,
++    ) -> (LayoutId, Self::RequestLayoutState) {
++        let child = &mut self.child;
++        let layout_id = with_plate(self.foreground, window, |window| {
++            child.request_layout(window, cx)
++        });
++        (layout_id, ())
++    }
++
++    fn prepaint(
++        &mut self,
++        _id: Option<&GlobalElementId>,
++        _inspector_id: Option<&InspectorElementId>,
++        _bounds: Bounds<Pixels>,
++        _request_layout: &mut Self::RequestLayoutState,
++        window: &mut Window,
++        cx: &mut App,
++    ) -> Self::PrepaintState {
++        let child = &mut self.child;
++        with_plate(self.foreground, window, |window| {
++            child.prepaint(window, cx);
++        });
++    }
++
++    fn paint(
++        &mut self,
++        _id: Option<&GlobalElementId>,
++        _inspector_id: Option<&InspectorElementId>,
++        _bounds: Bounds<Pixels>,
++        _request_layout: &mut Self::RequestLayoutState,
++        _prepaint: &mut Self::PrepaintState,
++        window: &mut Window,
++        cx: &mut App,
++    ) {
++        let child = &mut self.child;
++        with_plate(self.foreground, window, |window| child.paint(window, cx));
++    }
++}
++
++impl IntoElement for OnPlate {
++    type Element = Self;
++
++    fn into_element(self) -> Self::Element {
++        self
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn plate_foreground_follows_the_innermost_scope() {
++        let ink = gpui::black();
++        assert_eq!(plate_foreground(), None);
++        PLATE_STACK.with(|stack| stack.borrow_mut().push(Some(ink)));
++        assert_eq!(plate_foreground(), Some(ink));
++        PLATE_STACK.with(|stack| stack.borrow_mut().push(None));
++        assert_eq!(
++            plate_foreground(),
++            None,
++            "a floating surface leaves the plate"
++        );
++        PLATE_STACK.with(|stack| stack.borrow_mut().truncate(0));
++    }
++}
+diff --git a/crates/ui/src/traits/styled_ext.rs b/crates/ui/src/traits/styled_ext.rs
+index c509595..792faf3 100644
+--- a/crates/ui/src/traits/styled_ext.rs
++++ b/crates/ui/src/traits/styled_ext.rs
+@@ -1,19 +1,19 @@
+ use gpui::{App, Styled, hsla};
+ 
+-use crate::ElevationIndex;
+ use crate::prelude::*;
++use crate::{ElevationIndex, RADIUS_CARD};
+ 
+ fn elevated<E: Styled>(this: E, cx: &App, index: ElevationIndex) -> E {
+     this.bg(cx.theme().colors().elevated_surface_background)
+-        .rounded_lg()
+-        .border_1()
+-        .border_color(cx.theme().colors().border_variant)
++        .rounded(RADIUS_CARD)
++        .border_2()
++        .border_color(cx.theme().colors().border)
+         .shadow(index.shadow(cx))
+ }
+ 
+ fn elevated_borderless<E: Styled>(this: E, cx: &mut App, index: ElevationIndex) -> E {
+     this.bg(cx.theme().colors().elevated_surface_background)
+-        .rounded_lg()
++        .rounded(RADIUS_CARD)
+         .shadow(index.shadow(cx))
+ }
+ 
+diff --git a/crates/ui_input/src/input_field.rs b/crates/ui_input/src/input_field.rs
+index eadadbf..8dd5c7a 100644
+--- a/crates/ui_input/src/input_field.rs
++++ b/crates/ui_input/src/input_field.rs
+@@ -156,7 +156,7 @@ impl Render for InputField {
+         let style = InputFieldStyle {
+             text_color: theme_color.text,
+             background_color: theme_color.editor_background,
+-            border_color: theme_color.border_variant,
++            border_color: theme_color.border,
+         };
+ 
+         let focus_handle = self.editor.focus_handle(cx);
+@@ -189,9 +189,9 @@ impl Render for InputField {
+                     .py_1p5()
+                     .flex_grow_1()
+                     .text_color(style.text_color)
+-                    .rounded_md()
++                    .rounded(ui::RADIUS_CONTROL)
+                     .bg(style.background_color)
+-                    .border_1()
++                    .border_2()
+                     .border_color(style.border_color)
+                     .when(
+                         editor.focus_handle(cx).contains_focused(window, cx),
+diff --git a/crates/vim/src/state.rs b/crates/vim/src/state.rs
+index c765793..e79980f 100644
+--- a/crates/vim/src/state.rs
++++ b/crates/vim/src/state.rs
+@@ -1362,7 +1362,7 @@ impl PickerDelegate for RegistersViewDelegate {
+ 
+         Some(
+             h_flex()
+-                .when(selected, |el| el.bg(cx.theme().colors().element_selected))
++                .when(selected, |el| el.bg(cx.theme().colors().element_active))
+                 .font_buffer(cx)
+                 .text_buffer(cx)
+                 .h(theme.buffer_font_size(cx) * theme.line_height())
+@@ -1757,7 +1757,7 @@ impl PickerDelegate for MarksViewDelegate {
+ 
+         Some(
+             h_flex()
+-                .when(selected, |el| el.bg(cx.theme().colors().element_selected))
++                .when(selected, |el| el.bg(cx.theme().colors().element_active))
+                 .font_buffer(cx)
+                 .text_buffer(cx)
+                 .h(theme.buffer_font_size(cx) * theme.line_height())
+diff --git a/crates/workspace/src/dock.rs b/crates/workspace/src/dock.rs
+index 918607c..72af3b1 100644
+--- a/crates/workspace/src/dock.rs
++++ b/crates/workspace/src/dock.rs
+@@ -1347,9 +1347,9 @@ impl Render for Dock {
+                     Axis::Vertical => this.h_full().w_full().flex_col(),
+                 })
+                 .map(|this| match self.position() {
+-                    DockPosition::Left => this.border_r_1(),
+-                    DockPosition::Right => this.border_l_1(),
+-                    DockPosition::Bottom => this.border_t_1(),
++                    DockPosition::Left => this.border_r_2(),
++                    DockPosition::Right => this.border_l_2(),
++                    DockPosition::Bottom => this.border_t_2(),
+                 })
+                 .child(
+                     div()
+diff --git a/crates/workspace/src/security_modal.rs b/crates/workspace/src/security_modal.rs
+index 928bb59..1dd725f 100644
+--- a/crates/workspace/src/security_modal.rs
++++ b/crates/workspace/src/security_modal.rs
+@@ -289,7 +289,7 @@ impl Render for SecurityModal {
+                     )
+                     .child(
+                         Button::new("tc", "Trust and Continue")
+-                            .style(ButtonStyle::Filled)
++                            .style(ButtonStyle::Primary)
+                             .layer(ui::ElevationIndex::ModalSurface)
+                             .key_binding(
+                                 KeyBinding::for_action(&menu::Confirm, cx)
+diff --git a/crates/workspace/src/status_bar.rs b/crates/workspace/src/status_bar.rs
+index 0cf9e97..74210ec 100644
+--- a/crates/workspace/src/status_bar.rs
++++ b/crates/workspace/src/status_bar.rs
+@@ -116,7 +116,10 @@ impl Render for StatusBar {
+     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+         let sidebar = SidebarStatus::query(&self.multi_workspace, cx);
+ 
+-        h_flex()
++        // The status bar is a plate (an inverse strip in the product themes): its items take the
++        // theme's status bar foreground.
++        let foreground = cx.theme().colors().status_bar_foreground;
++        let bar = h_flex()
+             .id("status-bar")
+             .track_focus(&self.focus_handle)
+             .key_context("StatusBar")
+@@ -182,7 +185,8 @@ impl Render for StatusBar {
+                     .border_color(cx.theme().colors().status_bar_background),
+             })
+             .child(self.render_left_tools(&sidebar, cx))
+-            .child(self.render_right_tools(&sidebar, cx))
++            .child(self.render_right_tools(&sidebar, cx));
++        ui::on_plate(foreground, bar)
+     }
+ }
+ 
+diff --git a/crates/workspace/src/workspace.rs b/crates/workspace/src/workspace.rs
+index ca41b28..969a09e 100644
+--- a/crates/workspace/src/workspace.rs
++++ b/crates/workspace/src/workspace.rs
+@@ -8778,9 +8778,16 @@ impl Workspace {
+             }
+         };
+ 
++        // A static theme becomes a pair from its own family, not the default themes.
++        let active_theme = cx.theme();
++        let pair = theme_settings::theme_pair_for(
++            &active_theme.name,
++            active_theme.appearance(),
++            &theme::ThemeRegistry::global(cx).list(),
++        );
+         let fs = self.project().read(cx).fs().clone();
+         settings::update_settings_file(fs, cx, move |settings, _cx| {
+-            theme_settings::set_mode(settings, next_mode);
++            theme_settings::set_mode_in_pair(settings, next_mode, pair);
+         });
+     }
+ 
+@@ -18396,8 +18403,8 @@ mod tests {
+         let settings_text = SettingsStore::load_settings(&settings_fs).await.unwrap();
+         assert!(settings_text.contains(r#""theme": "One Light""#));
+ 
+-        // Toggle once. This should migrate the persisted theme settings
+-        // into light/dark slots and enable system mode.
++        // Toggle once. This should migrate the persisted theme settings into the
++        // theme's own light/dark pair and switch to the other appearance.
+         workspace.update_in(cx, |workspace, window, cx| {
+             workspace.toggle_theme_mode(&ToggleMode, window, cx);
+         });
+@@ -18411,7 +18418,7 @@ mod tests {
+         assert_eq!(
+             parsed["theme"],
+             serde_json::json!({
+-                "mode": "system",
++                "mode": "dark",
+                 "light": "One Light",
+                 "dark": "One Dark"
+             })
+diff --git a/crates/zed/src/zed.rs b/crates/zed/src/zed.rs
+index 0f7c563..8c81394 100644
+--- a/crates/zed/src/zed.rs
++++ b/crates/zed/src/zed.rs
+@@ -425,6 +425,44 @@ pub fn build_window_options(display_uuid: Option<Uuid>, cx: &mut App) -> WindowO
+     }
+ }
+ 
++const FIRST_WINDOW_LAYOUT_KEY: &str = "first_window_layout_applied";
++// Keys whose presence means this database has been used before. `default_window_bounds` is
++// written only for windows without a folder; `session_window_stack` is written by the session
++// store within the first second of any session that showed a window (and on quit), so it also
++// covers users of older builds who always opened folders.
++const EXISTING_DATABASE_KEYS: &[&str] = &["default_window_bounds", "session_window_stack"];
++
++/// True only for the single window that claims the first-run layout, and only on a database that
++/// has never shown a window: the thread sidebar and the agent panel start open there. The claim
++/// remembers the claiming window id, so a second window opened in the same process before the
++/// async marker write lands cannot win too. The marker keeps it from ever running again, so a
++/// user who closes them keeps that choice.
++fn is_first_window_layout(window_id: gpui::WindowId, cx: &App) -> bool {
++    static FIRST_WINDOW_LAYOUT: std::sync::OnceLock<Option<gpui::WindowId>> =
++        std::sync::OnceLock::new();
++    let claimant = *FIRST_WINDOW_LAYOUT.get_or_init(|| {
++        let store = db::kvp::KeyValueStore::global(cx);
++        let already_used = |key: &str| {
++            store
++                .read_kvp(key)
++                .log_err()
++                .is_none_or(|value| value.is_some())
++        };
++        if already_used(FIRST_WINDOW_LAYOUT_KEY)
++            || EXISTING_DATABASE_KEYS.iter().any(|key| already_used(key))
++        {
++            return None;
++        }
++        db::write_and_log(cx, move || async move {
++            store
++                .write_kvp(FIRST_WINDOW_LAYOUT_KEY.into(), "1".into())
++                .await
++        });
++        Some(window_id)
++    });
++    claimant == Some(window_id)
++}
++
+ pub fn initialize_workspace(app_state: Arc<AppState>, cx: &mut App) {
+     let mut _on_close_subscription = bind_on_window_closed(cx);
+     cx.observe_global::<SettingsStore>(move |cx| {
+@@ -534,12 +572,16 @@ pub fn initialize_workspace(app_state: Arc<AppState>, cx: &mut App) {
+         .detach();
+ 
+         cx.defer(move |cx| {
++            let open_sidebar = is_first_window_layout(window_handle.window_id(), cx);
+             window_handle
+                 .update(cx, |_, window, cx| {
+                     let sidebar =
+                         cx.new(|cx| Sidebar::new(multi_workspace_handle.clone(), window, cx));
+                     multi_workspace_handle.update(cx, |multi_workspace, cx| {
+                         multi_workspace.register_sidebar(sidebar, cx);
++                        if open_sidebar {
++                            multi_workspace.open_sidebar(cx);
++                        }
+                     });
+                 })
+                 .ok();
+@@ -809,8 +851,11 @@ fn initialize_panels(window: &mut Window, cx: &mut Context<Workspace>) -> Task<a
+             initialize_agent_panel(workspace_handle.clone(), cx.clone()).map(|r| r.log_err()),
+         );
+ 
+-        workspace_handle.update(cx, |workspace, cx| {
++        workspace_handle.update_in(cx, |workspace, window, cx| {
+             workspace.finish_dock_restoration(cx);
++            if is_first_window_layout(window.window_handle().window_id(), cx) {
++                workspace.open_panel::<agent_ui::AgentPanel>(window, cx);
++            }
+         })?;
+ 
+         anyhow::Ok(())
+@@ -1430,6 +1475,7 @@ fn register_actions(
+     }
+ 
+     workspace.register_action(sidebar::dump_workspace_info);
++    workspace.register_action(sidebar::next_thread_needing_attention);
+ 
+     #[cfg(debug_assertions)]
+     workspace.register_action(|workspace, _: &ShowWorkspaceError, _, cx| {
+@@ -1542,6 +1588,12 @@ fn initialize_pane(
+ 
+ fn open_about_window(cx: &mut App) {
+     fn about_window_icon(release_channel: ReleaseChannel) -> Arc<Image> {
++        #[cfg(any(target_os = "linux", target_os = "freebsd"))]
++        let bytes = {
++            let _channel = release_channel;
++            include_bytes!(concat!(env!("OUT_DIR"), "/app_icon.png")).as_slice()
++        };
++        #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
+         let bytes = match release_channel {
+             ReleaseChannel::Dev => include_bytes!("../resources/app-icon-dev.png").as_slice(),
+             ReleaseChannel::Nightly => {
+diff --git a/crates/release_channel/src/lib.rs b/crates/release_channel/src/lib.rs
+index c79ca14..86a74e4 100644
+--- a/crates/release_channel/src/lib.rs
++++ b/crates/release_channel/src/lib.rs
+@@ -204,6 +204,9 @@ impl ReleaseChannel {
+ 
+     /// Returns the display name for this [`ReleaseChannel`].
+     pub fn display_name(&self) -> &'static str {
++        if let Some(value) = option_env!("COMMUNITY_NAME") {
++            return value;
++        }
+         match self {
+             ReleaseChannel::Dev => "Zed Dev",
+             ReleaseChannel::Nightly => "Zed Nightly",
+@@ -226,6 +229,9 @@ impl ReleaseChannel {
+     /// and WM_CLASS on X11.
+     /// This also has to match the bundle identifier for Zed on macOS.
+     pub fn app_id(&self) -> &'static str {
++        if let Some(value) = option_env!("COMMUNITY_APP_ID") {
++            return value;
++        }
+         match self {
+             ReleaseChannel::Dev => "dev.zed.Zed-Dev",
+             ReleaseChannel::Nightly => "dev.zed.Zed-Nightly",
+diff --git a/crates/zed/build.rs b/crates/zed/build.rs
+index f49396a..9256783 100644
+--- a/crates/zed/build.rs
++++ b/crates/zed/build.rs
+@@ -219,6 +219,10 @@ fn main() {
+ 
+ #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+ fn icon_path() -> std::path::PathBuf {
++    if let Some(icon) = std::env::var_os("PRODUCT_ICON_PNG") {
++        return icon.into();
++    }
++
+     use std::str::FromStr;
+ 
+     let release_channel = option_env!("RELEASE_CHANNEL").unwrap_or("dev");
+@@ -246,6 +250,7 @@ fn prepare_app_icon_x11() {
+ 
+     let out_dir = env::var("OUT_DIR").unwrap();
+ 
++    println!("cargo:rerun-if-env-changed=PRODUCT_ICON_PNG");
+     let resized_image = ImageReader::open(icon_path())
+         .unwrap()
+         .decode()

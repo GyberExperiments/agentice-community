@@ -1,0 +1,13 @@
+[
+  {
+    "context": "Workspace",
+    "bindings": {
+      "ctrl-k 1": "multi_workspace::ToggleWorkspaceSidebar",
+      "ctrl-k 2": "agent::ToggleFocus",
+      "ctrl-k 3": "agent::OpenAgentDiff",
+      "ctrl-k 4": "workspace::ToggleZoom",
+      "ctrl-k 5": "git::Diff",
+      "ctrl-k 6": "agents_sidebar::NextThreadNeedingAttention"
+    }
+  }
+]

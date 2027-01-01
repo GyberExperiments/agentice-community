@@ -1,0 +1,26 @@
+name: check
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Launcher, desktop entry and offline tour
+        run: |
+          python3 -I tests/desktop_test.py
+          python3 -I tests/profile_test.py
+          python3 -I tests/tour_test.py
+      - name: Example tests
+        run: |
+          rustc --edition 2021 --test example/src/restore.rs -o "$RUNNER_TEMP/tab_check"
+          "$RUNNER_TEMP/tab_check"
+      - name: The patch applies to the pinned Zed commit
+        run: ./source/apply.sh "$RUNNER_TEMP/editor"

@@ -1,0 +1,9 @@
+id = "agentice-community"
+name = "Agentice Community"
+version = "0.1.0"
+schema_version = 1
+authors = ["Gybernaty LLC"]
+description = "Graphite and Paper for Zed, with matching icons and optional snippets for agent navigation and review layouts."
+themes = ["themes/agentice.json"]
+icon_themes = ["icon_themes/agentice-stickers.json"]
+snippets = ["snippets/jsonc.json"]

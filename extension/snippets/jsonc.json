@@ -1,0 +1,45 @@
+{
+  "Agentice · agent navigation": {
+    "prefix": "agentice",
+    "description": "Zed keymap block for threads, agent focus, reviews and zoom",
+    "body": [
+      "{",
+      "  \"context\": \"Workspace\",",
+      "  \"bindings\": {",
+      "    \"ctrl-k 1\": \"multi_workspace::ToggleWorkspaceSidebar\",",
+      "    \"ctrl-k 2\": \"agent::ToggleFocus\",",
+      "    \"ctrl-k 3\": \"agent::OpenAgentDiff\",",
+      "    \"ctrl-k 4\": \"workspace::ToggleZoom\",",
+      "    \"ctrl-k 5\": \"git::Diff\"",
+      "  }",
+      "}"
+    ]
+  },
+  "Agentice · review layout": {
+    "prefix": "reviewlayout",
+    "description": "Optional Agentice Review profile for Zed settings",
+    "body": [
+      "\"profiles\": {",
+      "  \"Agentice Review\": {",
+      "    \"base\": \"user\",",
+      "    \"settings\": {",
+      "      \"agent\": {",
+      "        \"dock\": \"left\",",
+      "        \"flexible\": false,",
+      "        \"default_width\": 400,",
+      "        \"threads_sidebar\": {",
+      "          \"position\": \"left\",",
+      "          \"default_width\": 230,",
+      "          \"auto_open\": false",
+      "        }",
+      "      },",
+      "      \"project_panel\": {",
+      "        \"dock\": \"right\",",
+      "        \"default_width\": 210",
+      "      }",
+      "    }",
+      "  }",
+      "}"
+    ]
+  }
+}
