@@ -13,6 +13,8 @@ the Git diff before you reply. Your file stays in view.
 
 ## Try it without a model key
 
+> The Linux download is being built and will appear in Releases. Until then, [build it from source](#build-it-from-source).
+
 Download `Agentice-Community-Native.tar.zst` from [Releases](https://github.com/GyberExperiments/agentice-community/releases).
 You need Linux x86-64, Python 3, `zstd` and a graphical session.
 
@@ -53,7 +55,7 @@ it, keep any drafts you need and remove that directory.
 
 ## Known limits
 
-- This is a development build for x86-64 Linux, large and slower than an optimized release. Other systems are untested.
+- This is a preview for x86-64 Linux. Other systems are untested.
 - It does not update itself. A new version is a new download.
 - The editor does not restrict what an agent may run. Use projects you can restore.
 
@@ -85,7 +87,8 @@ This repository is the free editor. Gybernaty develops AENV, a separate closed p
 ## License
 
 The editor and our changes to it are licensed under [GPL-3.0-or-later](LICENSE). Zed's individual packages keep their own
-licenses, including [Apache 2.0](source/LICENSE-APACHE). The themes and icons in `extension/` are under the
+licenses, including [Apache 2.0](source/LICENSE-APACHE). The licenses of the libraries
+compiled into the editor are in [source/licenses.md](source/licenses.md). The themes and icons in `extension/` are under the
 [MIT license](extension/LICENSE), and the file icons adapt [Phosphor Icons](extension/LICENSE-phosphor).
 
 The Agentice name and the mark in `brand/` belong to Gybernaty LLC. Please use your own name and mark for a modified version.
