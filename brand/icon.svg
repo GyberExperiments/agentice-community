@@ -1,6 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
-  <path fill="#141009" d="M12 12H252V204L204 252H12Z"/>
-  <path fill="#55E5CB" stroke="#141009" stroke-width="8" stroke-linejoin="round" d="M8 8H236V196L196 236H8Z"/>
-  <path fill="#141009" d="M200 46V88H108L88 108V138L108 158H200V200H90L46 156V90L90 46Z"/>
-  <path fill="#141009" d="M117 106H151V140H117Z"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <!-- Product mark (soft neobrutalism): paper card, ink border, hard offset shadow with the card's own radius, sun panel. -->
+  <!-- Geometry: the card+shadow bounding box (23..232) is centred on the 256 grid; see PROVENANCE.md. -->
+  <rect x="40" y="40" width="192" height="192" rx="28" fill="#141009"/>
+  <rect x="28" y="28" width="192" height="192" rx="28" fill="#F5EBD8" stroke="#141009" stroke-width="10"/>
+  <rect x="64" y="64" width="120" height="120" rx="18" fill="#FFC800" stroke="#141009" stroke-width="10"/>
+  <rect x="88" y="89" width="56" height="14" rx="7" fill="#141009"/>
+  <rect x="88" y="117" width="80" height="14" rx="7" fill="#141009"/>
+  <rect x="88" y="145" width="64" height="14" rx="7" fill="#141009"/>
 </svg>
