@@ -12,6 +12,7 @@ from pathlib import Path
 import sys
 import threading
 
+EXAMPLE = Path(__file__).resolve().parent / "example/src/restore.rs"
 FOCUS = (
     "### Focus follows the tab\n\n"
     "Swap the editor and terminal. The old index now points to the editor. "
@@ -104,9 +105,11 @@ class Tour:
 
     def add_test(self, sid):
         path = Path(self.sessions[sid]["cwd"]) / "src/restore.rs"
-        before = path.read_text()
+        before = path.read_text() if path.is_file() else ""
         if "fn last_tab_closes" in before:
             return self.say(sid, "The test is already in `src/restore.rs`.")
+        if before != EXAMPLE.read_text():
+            return self.say(sid, "This step works only in the unchanged example that comes with the tour.")
         after = before.rstrip().removesuffix("}").rstrip() + "\n" + TEST
         self.say(sid, "Nothing covers an empty list. I would add one test to `src/restore.rs`.\n\n")
         self.pause(sid, 9)

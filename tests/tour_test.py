@@ -100,6 +100,12 @@ with tempfile.TemporaryDirectory() as tmp:
     send(id=write["id"], result=None)
     assert until(answered(15))[-1]["result"]["stopReason"] == "end_turn"
 
+    # Another project with a file of the same name stays untouched.
+    source.write_text("fn main() {}\n")
+    prompt(18, "sample-4", "Add the missing test")
+    lines = until(answered(18))
+    assert not any(asks("session/request_permission")(line) for line in lines)
+
     prompt(16, "unknown", "")
     assert until(answered(16))[-1]["error"]["code"] == -32602
     send("unknown", id=17)

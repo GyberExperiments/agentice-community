@@ -27,6 +27,8 @@ To remove the program and keep your chats, add `-s -- --uninstall` to the end of
 agentice-community --tour
 ```
 
+If the shell cannot find the command, use the full path that the installer printed.
+
 The editor asks whether you trust the bundled example; choose **Trust and Continue**. Then press **Ctrl+K**, release, press
 **0** to start a chat, and send one of these. Use a new chat for each.
 
