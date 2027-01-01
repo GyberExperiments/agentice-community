@@ -5,7 +5,7 @@
 set -eu
 
 VERSION=0.1.1
-SHA256=@SHA256@
+SHA256=e6fc6958c280e6c61d85cba95eb706038e615d72a4a5b747e465bbc66d18b069
 ARCHIVE=Agentice-Community-Native.tar.zst
 URL=${AGENTICE_URL:-https://github.com/GyberExperiments/agentice-community/releases/download/v$VERSION/$ARCHIVE}
 
