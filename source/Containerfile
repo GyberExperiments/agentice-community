@@ -1,0 +1,19 @@
+# Builds the released Linux editor on an older system, so that it starts on any distribution with glibc 2.35 or newer:
+#   podman build -t community-build source
+#   podman run --rm -v "$PWD:/src" community-build /src/source/build.sh /src/work
+FROM docker.io/library/ubuntu:22.04@sha256:f8094bc50f643efc04935a4bc01e4050c7e117cfaefc6653c8215aa876f7762f
+ENV DEBIAN_FRONTEND=noninteractive
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      build-essential ca-certificates clang cmake curl elfutils file gettext-base git jq libasound2-dev libfontconfig-dev \
+      libgit2-dev libglib2.0-dev librsvg2-bin libsqlite3-dev libssl-dev libstdc++-12-dev libva-dev libvulkan1 libwayland-dev \
+      libx11-xcb-dev libxkbcommon-x11-dev libzstd-dev lld llvm pkg-config python3 \
+    && rm -rf /var/lib/apt/lists/*
+ARG MOLD=3.1.0
+ARG MOLD_SHA256=9254744b9abdc64614d3a1fdd9b651344f5e41d2519e1a17dc41ff65a37bd76d
+RUN curl -fsSL --max-time 300 -o /tmp/mold.tar.gz "https://github.com/rui314/mold/releases/download/v$MOLD/mold-$MOLD-x86_64-linux.tar.gz" \
+    && echo "$MOLD_SHA256  /tmp/mold.tar.gz" | sha256sum -c - \
+    && tar -xzf /tmp/mold.tar.gz -C /usr/local --strip-components=1 && rm /tmp/mold.tar.gz
+ENV RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo PATH=/opt/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+# gcc 11 neither knows mold nor compiles the WebRTC headers; clang does both, and Zed releases are built with it.
+ENV CC=clang CXX=clang++ CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER=clang
+RUN curl --proto '=https' --tlsv1.2 --max-time 300 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain 1.97.1
