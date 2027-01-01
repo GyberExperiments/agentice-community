@@ -78,6 +78,10 @@ A program built this way runs on systems as new as yours. The released one is bu
 A reproducible case where the wrong chat asks for your attention is a useful first contribution. So is a missing test.
 [How to contribute](CONTRIBUTING.md) · [Report a vulnerability](SECURITY.md)
 
+Nothing more is asked of a contributor. If you would like to work with the Gybernaty team, create a
+[Unit Passport](https://decentralizedsocial.dev/unit-profile?src=github) and show your accepted contribution there. Members
+vouch for people whose work they know, and that is how the rank of Dev is given. A contribution alone does not give a rank.
+
 **Did this help you catch a change?** A star helps other developers find the project.
 
 ## Agentice Community and AENV
