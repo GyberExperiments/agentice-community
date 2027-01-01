@@ -13,10 +13,8 @@ the Git diff before you reply. Your file stays in view.
 
 ## Try it without a model key
 
-> The Linux download is being built and will appear in Releases. Until then, [build it from source](#build-it-from-source).
-
 Download `Agentice-Community-Native.tar.zst` from [Releases](https://github.com/GyberExperiments/agentice-community/releases).
-You need Linux x86-64, Python 3, `zstd` and a graphical session.
+You need x86-64 Linux with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 or later), Python 3, `zstd` and a graphical session.
 
 ```sh
 sha256sum -c Agentice-Community-Native.tar.zst.sha256
@@ -71,6 +69,9 @@ The repository holds our changes to Zed as [one patch](source/community.patch) o
 
 The script fetches that one Zed commit, applies the patch, checks that our changes are present and builds `bin/editor`.
 `./source/apply.sh NEW_DIRECTORY` stops before the build, which is enough to read the code.
+
+A program built this way runs on systems as new as yours. The released one is built on Ubuntu 22.04 with
+[source/Containerfile](source/Containerfile).
 
 ## Take part
 
