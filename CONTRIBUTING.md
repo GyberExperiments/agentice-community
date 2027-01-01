@@ -19,3 +19,9 @@ In the pull request, say what you ran and what it printed. You keep the copyrigh
 license of the part you change: GPL-3.0-or-later for the editor, MIT for `extension/`.
 
 Problems that also exist in stock Zed belong in [Zed's repository](https://github.com/zed-industries/zed).
+
+## Working with the Gybernaty team
+
+Nothing more is asked of a contributor. If you would like to work with the team, create a
+[Unit Passport](https://decentralizedsocial.dev/unit-profile?src=github) and show your accepted contribution there. Members
+vouch for people whose work they know, and that is how the rank of Dev is given. A contribution alone does not give a rank.
